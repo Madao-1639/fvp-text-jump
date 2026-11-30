@@ -1,4 +1,4 @@
-"""Package the source distribution and four independent patches."""
+"""Package the manager and the independent patches."""
 
 import argparse
 import json
@@ -7,12 +7,14 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parent
+VERSION_FILE = ROOT / "VERSION"
 MANAGER = (
-    "README.md", "CHANGELOG.md", "LICENSE", "auto.py", "build.py", "build_hd.py", "build_sakura.py",
+    "README.md", "CHANGELOG.md", "LICENSE", "VERSION", "auto.py", "build.py", "build_hd.py", "build_sakura.py",
     "ring.py", "hd-signatures.json", "manage.ps1", "profiles.json", "使用说明.txt",
     "管理补丁.cmd", "package_release.py",
 )
-SLUGS = ("sakura-moyu", "hoshimemo-hd", "hoshimemo-eh-hd", "iroseka-hd")
+SLUGS = ("sakura-moyu", "hoshimemo-hd", "hoshimemo-eh-hd", "iroseka-hd",
+         "white-eternity-fhd", "white-eternity-finale-fhd")
 
 
 def command(action):
@@ -26,8 +28,8 @@ def command(action):
     ).encode("ascii")
 
 
-def standalone(profile):
-    instructions = f"""{profile['title']} 文本回跳补丁
+def standalone(profile, version):
+    instructions = f"""{profile['title']} 文本回跳补丁 {version}
 
 把整个补丁文件夹放到游戏目录下。关闭游戏，双击「安装.cmd」。
 照常用 {profile['launcher']} 启动游戏。
@@ -39,6 +41,7 @@ def standalone(profile):
 """
     return {
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
+        "VERSION": VERSION_FILE.read_bytes(),
         "manage.ps1": (ROOT / "manage.ps1").read_bytes(),
         "profiles.json": (json.dumps([profile], indent=2, ensure_ascii=True) + "\n").encode("ascii"),
         "安装.cmd": command("Install"),
@@ -47,8 +50,8 @@ def standalone(profile):
     }
 
 
-def write_archive(destination, name, files):
-    with ZipFile(destination / (name + ".zip"), "w") as archive:
+def write_archive(destination, name, version, files):
+    with ZipFile(destination / f"{name}-{version}.zip", "w") as archive:
         for filename, data in sorted(files.items()):
             entry = ZipInfo(name + "/" + filename, (2026, 11, 30, 0, 0, 0))
             entry.compress_type = ZIP_DEFLATED
@@ -59,14 +62,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
+    version = VERSION_FILE.read_text(encoding="ascii").strip()
     args.output.mkdir(parents=True, exist_ok=True)
     profiles = json.loads((ROOT / "profiles.json").read_text("utf-8"))
     if len(profiles) != len(SLUGS):
-        raise ValueError("Expected exactly four profiles.")
-    write_archive(args.output, "fvp-text-jump-manager",
+        raise ValueError(f"Expected {len(SLUGS)} profiles.")
+    write_archive(args.output, "fvp-text-jump-manager", version,
                   {name: (ROOT / name).read_bytes() for name in MANAGER})
     for slug, profile in zip(SLUGS, profiles):
-        write_archive(args.output, "fvp-text-jump-" + slug, standalone(profile))
+        write_archive(args.output, "fvp-text-jump-" + slug, version, standalone(profile, version))
 
 
 if __name__ == "__main__":

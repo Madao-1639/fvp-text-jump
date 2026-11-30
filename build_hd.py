@@ -37,6 +37,32 @@ GAMES = (
          cursor_mid=960),
 )
 
+FHD_COLLECTION = "星辰恋曲的白色永恒 FHD ReEternity"
+FHD_GAMES = (
+    dict(folder=FHD_COLLECTION + "/星辰恋曲的白色永恒", script="WhiteEternity.hcb",
+         project="astralair_fhd", exe="WhiteEternity_FHD", launcher="WhiteEternityCHS.exe",
+         sha="2dab16d72ad628560c613919901187358a0633d362e123aa31c6fe8e84483a0a",
+         start=0x5C2C2, row=(0x5C3F7, 0x5C588), advance=0x5C930, save=0x4132B,
+         skip=0x5CB76, wait=0x5CC52, cleanup=0x5D1AF, snapshot_return=0x5CDA7,
+         activate=0x9F9F2, close_history=0x9F3B5, select_vars=(0x4D3, 0x4DE, 0x4DB),
+         feedback=0x63BE7, local=1749, history=1718, settled=1719,
+         persistent=(3922, 1887, 1889, 1891, 1871), fast_forward=0x75C,
+         ring=64, bank_width=24, wait_time=236, voice=292, skip_mode=125, cursor_mid=960),
+    dict(folder=FHD_COLLECTION + "/星辰恋曲的白色永恒 Finale", script="AstralAirFinale.hcb",
+         project="astralair_finale_fhd", exe="AstralAir_FHD_Finale", launcher="WhiteEternityFD_CHS.exe",
+         sha="f41dc76a0b189eaf546d25c67ad0ab7681e6c0ff97716d718cea08d356445d2c",
+         start=0x72778, row=(0x728AD, 0x72A3E), advance=0x72DE6, save=0x5A5BD,
+         skip=0x7302C, wait=0x73108, cleanup=0x73665, snapshot_return=0x7325D,
+         activate=0xBDBE9, close_history=0xBD5AC, select_vars=(0x517, 0x522, 0x51F),
+         feedback=0x7A11E, local=1817, history=1786, settled=1787,
+         persistent=(4743, 1955, 1957, 1959, 1939), fast_forward=0x7A0,
+         ring=64, bank_width=24, wait_time=236, voice=292, skip_mode=125, cursor_mid=960),
+)
+
+# For a shared native snapshot call, remember which shortcut owns its return PC.
+CAPTURE_WHILE_SKIPPING, CAPTURE_AT_CLEANUP = 1, 2
+RESTORED_WHILE_SKIPPING = 3
+
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
@@ -58,12 +84,14 @@ def build(src, game):
     capture = game["save"]
     activate = game["activate"]
     wait = game["wait"]
-    trailer_padding = game.get("trailer_padding", 1)
+    single_snapshot = "snapshot_return" in game
+    boundary = struct.unpack_from("<I", src)[0] if single_snapshot else len(src)
+    trailer_padding = 0 if single_snapshot else game.get("trailer_padding", 1)
     code = bytearray()
     labels, references, edits = {}, [], []
 
     def label(name):
-        labels[name] = len(src) + trailer_padding + len(code)
+        labels[name] = boundary + trailer_padding + len(code)
 
     def emit(*values):
         code.extend(values)
@@ -176,18 +204,21 @@ def build(src, game):
     label("prepare")
     get(needs_capture)
     when_false("native_prepare")
-    get(settled)
-    when_false("early_prepare")
-    clear(needs_capture)
-    jump("capture_current")
-    label("early_prepare")
-    get(needs_capture)
-    small(1)
-    emit(34)
-    when_false("native_prepare")
-    small(2)
-    put(needs_capture)
-    label("capture_current")
+    if single_snapshot:
+        clear(needs_capture)
+    else:
+        get(settled)
+        when_false("early_prepare")
+        clear(needs_capture)
+        jump("capture_current")
+        label("early_prepare")
+        get(needs_capture)
+        small(1)
+        emit(34)
+        when_false("native_prepare")
+        small(2)
+        put(needs_capture)
+        label("capture_current")
     get(current_checkpoint)
     when_false("new_checkpoint")
     get(current_checkpoint)
@@ -213,6 +244,13 @@ def build(src, game):
     label("after_snapshot")
     when_false("write")
     clear(pending)
+    if single_snapshot:
+        get(settled)
+        when_false(capture + 0x2A)
+        get(settled)
+        small(2)
+        emit(26)
+        put(settled)
     jump(capture + 0x2A)  # native post-load repaint
     label("write")
     get(pending)
@@ -228,26 +266,25 @@ def build(src, game):
     jump(capture + 0x2F)
     hook(capture + 0x25, "07 " + struct.pack("<I", capture + 0x2F).hex(), "after_snapshot")
 
-    # The held-input path can bypass the early snapshot and immediately skip
-    # the wait loop. Enter the existing CALL so the saved return PC is native.
-    site = game["skip"]
-    label("held_input")
-    get(needs_capture)
-    when_false(site + 13)
-    jump(site + 8)
-    hook(site, "06 " + struct.pack("<I", site + 13).hex(), "held_input")
+    if not single_snapshot:
+        # Enter the original snapshot call even if held input bypasses it.
+        site = game["skip"]
+        label("held_input")
+        get(needs_capture)
+        when_false(site + 13)
+        jump(site + 8)
+        hook(site, struct.pack("<BI", 6, site + 13).hex(), "held_input")
 
-    # Refresh the early checkpoint from the same native wait path as ordinary
-    # saves. Lines skipped before the wait still retain their early snapshot.
-    label("enter_wait")
-    emit(9)
-    put(settled)
-    wait_setup = src[wait:wait + 6]
-    if wait_setup[:4] != bytes((8, 22, 15, 15)):
-        raise ValueError(f"Unexpected dialogue wait setup at 0x{wait:X}")
-    emit(*wait_setup)
-    jump(wait + len(wait_setup))
-    hook(wait, wait_setup.hex(), "enter_wait")
+        # Refresh the early checkpoint once the native wait path is reached.
+        label("enter_wait")
+        emit(9)
+        put(settled)
+        wait_setup = src[wait:wait + 6]
+        if wait_setup[:4] != bytes((8, 22, 15, 15)):
+            raise ValueError(f"Unexpected dialogue wait setup at 0x{wait:X}")
+        emit(*wait_setup)
+        jump(wait + len(wait_setup))
+        hook(wait, wait_setup.hex(), "enter_wait")
 
     label("finish_rollback")
     emit(1, 0, 0)
@@ -258,30 +295,100 @@ def build(src, game):
     syscall(9)  # ControlPulse
     emit(4)
 
-    label("resume")
-    get(pause_request)
-    when_false("native_input")
-    call("finish_rollback")
-    jump(wait)
-    label("native_input")
-    syscall(34)  # InputGetState
-    emit(20)
-    small(1)
-    jump(game["resumed"] + 6)
-    hook(game["resumed"], "03 22 00 14 0c 01", "resume")
+    if single_snapshot:
+        # Return through the same native call site for held input, ordinary
+        # reading and other branches that go straight to dialogue cleanup.
+        early = game["skip"]
+        cleanup = game["cleanup"]
+        after = game["snapshot_return"]
+        native_after = src[after:after + 8]
+        if native_after != bytes((8, 22, 18)) + struct.pack("<BI", 6, after + 13):
+            raise ValueError(f"Unexpected shared snapshot return at 0x{after:X}")
+        snapshot_call = after - 25
+        if src[snapshot_call:snapshot_call + 5] != struct.pack("<BI", 2, capture):
+            raise ValueError(f"Unexpected shared snapshot call at 0x{snapshot_call:X}")
 
-    late_resume = game["late_resume"]
-    late_input = src[late_resume:late_resume + 6]
-    if late_input[:5] != bytes((3, 133, 0, 20, 22)):
-        raise ValueError(f"Unexpected late snapshot return at 0x{late_resume:X}")
-    label("resume_late")
-    get(pause_request)
-    when_false("native_late_input")
-    call("finish_rollback")
-    label("native_late_input")
-    emit(*late_input)
-    jump(late_resume + len(late_input))
-    hook(late_resume, late_input.hex(), "resume_late")
+        label("held_input")
+        get(needs_capture)
+        when_false(early + 8)
+        small(CAPTURE_WHILE_SKIPPING)
+        put(settled)
+        jump(snapshot_call)
+        hook(early, struct.pack("<BI", 6, early + 8).hex(), "held_input")
+
+        label("before_cleanup")
+        get(needs_capture)
+        when_false("native_cleanup")
+        small(CAPTURE_AT_CLEANUP)
+        put(settled)
+        jump(snapshot_call)
+        label("native_cleanup")
+        call(cleanup + 15)
+        jump(cleanup + 5)
+        hook(cleanup, struct.pack("<BI", 2, cleanup + 15).hex(), "before_cleanup")
+
+        label("snapshot_return")
+        get(settled)
+        when_false("ordinary_return")
+        get(settled)
+        small(CAPTURE_WHILE_SKIPPING)
+        emit(34)
+        when_false("after_held_input")
+        clear(settled)
+        jump(early + 8)
+        label("after_held_input")
+        get(settled)
+        small(CAPTURE_AT_CLEANUP)
+        emit(34)
+        when_false("restored")
+        clear(settled)
+        jump("native_cleanup")
+
+        label("restored")
+        get(settled)
+        small(RESTORED_WHILE_SKIPPING)
+        emit(34)
+        clear(settled)
+        call("finish_rollback")
+        clear(game["fast_forward"])
+        emit(8)
+        put_local(17)
+        when_false(wait)
+        jump(early + 8)
+        label("ordinary_return")
+        get(pause_request)
+        when_false("native_return")
+        call("finish_rollback")
+        label("native_return")
+        emit(8)
+        put_local(18)
+        jump(after + 13)
+        hook(after, native_after.hex(), "snapshot_return")
+    else:
+        label("resume")
+        get(pause_request)
+        when_false("native_input")
+        call("finish_rollback")
+        jump(wait)
+        label("native_input")
+        syscall(34)
+        emit(20)
+        small(1)
+        jump(game["resumed"] + 6)
+        hook(game["resumed"], "03 22 00 14 0c 01", "resume")
+
+        late_resume = game["late_resume"]
+        late_input = src[late_resume:late_resume + 6]
+        if late_input[:5] != bytes((3, 133, 0, 20, 22)):
+            raise ValueError(f"Unexpected late snapshot return at 0x{late_resume:X}")
+        label("resume_late")
+        get(pause_request)
+        when_false("native_late_input")
+        call("finish_rollback")
+        label("native_late_input")
+        emit(*late_input)
+        jump(late_resume + len(late_input))
+        hook(late_resume, late_input.hex(), "resume_late")
 
     label("activate")
     syscall(29)  # InputGetCursX in the game's logical coordinates
@@ -427,10 +534,12 @@ def build(src, game):
     for offset, target in references:
         struct.pack_into("<I", code, offset, labels[target])
 
-    # The Chinese scripts already use absolute jumps into a trailer after
-    # the native footer. Append at EOF so those translation targets stay put.
+    # Scripts with a translation trailer keep its absolute jumps intact.
+    # The inline FHD translations can extend the code before the native footer.
     extra = bytes(trailer_padding) + code
-    patched = bytearray(src + extra)
+    patched = bytearray(src[:boundary] + extra + src[boundary:])
+    if single_snapshot:
+        edits.append((0, struct.pack("<I", boundary + len(extra))))
     for offset, value in edits:
         patched[offset:offset + len(value)] = value
     delta = dict(script=game["script"], project=game["project"],
@@ -439,4 +548,6 @@ def build(src, game):
                  edits=[[pos, value.hex()] for pos, value in edits])
     if "exe" in game:
         delta["exe"] = game["exe"]
+    if single_snapshot:
+        delta["boundary"] = boundary
     return delta, patched

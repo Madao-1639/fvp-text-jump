@@ -1,5 +1,6 @@
 """Rebuild the package manifest from the supported local original scripts."""
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -13,7 +14,9 @@ PACKAGE = Path(__file__).resolve().parent
 WORKSPACE = PACKAGE.parent
 SAKURA = dict(folder="さくら、もゆ。", script="Sakura.hcb",
               project="さくら、もゆ。", exe="SakuraChs")
-TITLES = ("樱花萌放", "星空的记忆 HD", "星空的记忆 Eternal Heart HD", "五彩斑斓的世界 HD")
+TITLES = ("樱花萌放", "星空的记忆 HD", "星空的记忆 Eternal Heart HD", "五彩斑斓的世界 HD",
+          "星辰恋曲的白色永恒 FHD", "星辰恋曲的白色永恒 Finale FHD")
+GAMES = (SAKURA, *build_hd.GAMES, *build_hd.FHD_GAMES)
 PREVIOUS = (
     (
         "6fceefbbbb77db0ba0dd17da326e5e9980de3ed342952eaaf830f905ea849ff4",
@@ -44,9 +47,21 @@ def original_script(directory, filename, legacy):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workspace", type=Path, default=WORKSPACE)
+    parser.add_argument("--fhd-only", action="store_true",
+                        help="Rebuild the two AstralAir FHD profiles using the existing manifest.")
+    args = parser.parse_args()
+    output = PACKAGE / "profiles.json"
     manifest = []
-    for index, (game, title) in enumerate(zip((SAKURA, *build_hd.GAMES), TITLES)):
-        directory = WORKSPACE / game["folder"]
+    first_fhd = len(GAMES) - len(build_hd.FHD_GAMES)
+    if args.fhd_only:
+        fhd_scripts = {game["script"] for game in build_hd.FHD_GAMES}
+        manifest = [profile for profile in json.loads(output.read_text("ascii"))
+                    if profile["script"] not in fhd_scripts]
+    for index in range(first_fhd if args.fhd_only else 0, len(GAMES)):
+        game, title = GAMES[index], TITLES[index]
+        directory = args.workspace / game["folder"]
         legacy = directory / "文本跳转补丁"
         raw = original_script(directory, game["script"], legacy)
         if index == 0:
@@ -55,15 +70,20 @@ def main():
         else:
             delta, _ = build_hd.build(raw, game)
         exe = game.get("exe", game["script"].lstrip(".").removesuffix(".hcb"))
+        launcher = game.get("launcher", "SakuraChs.exe" if index == 0 else "_StartGameZH.bat")
+        if index == 0:
+            processes = ["Sakura", "SakuraChs", "launch"]
+        elif index >= first_fhd:
+            processes = [exe, Path(launcher).stem]
+        else:
+            processes = [exe, "FVPLoaderGui"]
         delta.update(title=title, script=game["script"], project=game["project"], exe=exe,
-                     launcher="SakuraChs.exe" if index == 0 else "_StartGameZH.bat",
-                     process_names=["Sakura", "SakuraChs", "launch"] if index == 0
-                     else [exe, "FVPLoaderGui"],
+                     launcher=launcher, process_names=processes,
                      legacy_backup="Sakura.hcb.original" if index == 0 else "script.original",
-                     legacy_last_slot=663 if index == 3 else 631,
-                     previous=list(PREVIOUS[index]))
+                     legacy_last_slot=599 if index >= first_fhd else (663 if index == 3 else 631),
+                     previous=list(PREVIOUS[index]) if index < len(PREVIOUS) else [])
         manifest.append(delta)
-    (PACKAGE / "profiles.json").write_text(json.dumps(manifest, indent=2), encoding="ascii")
+    output.write_text(json.dumps(manifest, indent=2), encoding="ascii")
 
 
 if __name__ == "__main__":

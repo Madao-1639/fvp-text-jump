@@ -307,11 +307,12 @@ if ($Action -ne 'Menu') {
 
 $extraDirectories = @()
 if ($GameDir) { $extraDirectories += $GameDir.Trim('"') }
+$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw -Encoding ASCII).Trim()
 while ($true) {
     $discovered = @(Find-Games)
     $entries = @(Get-Entries (@($discovered | Select-Object -ExpandProperty Directory) + $extraDirectories))
     Write-Host ''
-    Write-Host 'FVP 文本回跳补丁 · 64'
+    Write-Host "FVP 文本回跳补丁 $version · 64"
     Show-Entries $entries
     Write-Host ''
     Write-Host 'A  安装或升级全部   I  安装或升级（可多选）   U  卸载（可多选）   D  添加或识别游戏   Q  退出'
