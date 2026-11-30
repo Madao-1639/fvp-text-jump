@@ -10,8 +10,11 @@ BASE = 600
 # Unreferenced variables in this specific HCB. The first three are slot-local.
 SERIAL, HISTORY, PENDING = 1830, 1810, 1832
 NEEDS_CAPTURE, EXIT_CAPTURE = 1833, 1775
+ROLLBACK_SLOT = 1776
 GENERATION = 3530
 MARKS = (2098, 2099, 2101)
+CAPTURE_AT_EXIT, RESTORE_AT_EXIT = 1, 2
+CAPTURE_DURING_SKIP, RESTORE_DURING_SKIP = 3, 4
 
 
 def build(src):
@@ -40,6 +43,10 @@ def build(src):
     def get(var): word(15, var)
     def put(var): word(21, var)
     def system(num): word(3, num)
+
+    def clear(var):
+        code.append(8)
+        put(var)
 
     def increment(var):
         get(var)
@@ -83,10 +90,9 @@ def build(src):
         edits.append((pos, bytes((op,)) + struct.pack("<I", labels[target])))
 
     label("start")
-    code.append(8)
-    put(PENDING)
-    code.append(8)
-    put(NEEDS_CAPTURE)
+    clear(PENDING)
+    clear(NEEDS_CAPTURE)
+    clear(ROLLBACK_SLOT)
     code.extend(src[0x4cf38:0x4cf3d])
     branch(6, 0x4cf3d)
     hook(0x4cf38, "0f ed 00 16 00", "start")
@@ -153,13 +159,21 @@ def build(src):
     branch(6, 0x37a9f)
     hook(0x37a9a, "0b f6 00 0c 00", "prepare")
 
-    # Fast-forward and scripted lines can go straight to cleanup, bypassing
-    # the waiting loop's checkpoint. Use the existing native save call site
-    # so snapshots always contain return addresses from the original HCB.
+    # Use the native save call before the skip branch can yield to the UI.
+    # The same native return address also serves the normal wait and cleanup.
+    label("held_input")
+    get(NEEDS_CAPTURE)
+    branch(7, 0x4d7d4)
+    small(CAPTURE_DURING_SKIP)
+    put(EXIT_CAPTURE)
+    branch(6, 0x4da3e)
+    hook(0x4d7cc, "06 d4 d7 04 00", "held_input")
+
+    # Keep the fallback for other paths that never reach the waiting loop.
     label("before_cleanup")
     get(NEEDS_CAPTURE)
     branch(7, "native_cleanup")
-    small(1)
+    small(CAPTURE_AT_EXIT)
     put(EXIT_CAPTURE)
     branch(6, 0x4da3e)
     label("native_cleanup")
@@ -172,7 +186,15 @@ def build(src):
     branch(7, "capture")
     get(EXIT_CAPTURE)
     branch(7, 0x37ac1)
-    small(2)
+    get(EXIT_CAPTURE)
+    small(CAPTURE_DURING_SKIP)
+    code.append(34)
+    branch(7, "restore_at_exit")
+    small(RESTORE_DURING_SKIP)
+    put(EXIT_CAPTURE)
+    branch(6, 0x37ac1)
+    label("restore_at_exit")
+    small(RESTORE_AT_EXIT)
     put(EXIT_CAPTURE)
     branch(6, 0x37ac1)
     hook(0x37abc, "07 c6 7a 03 00", "after_snapshot")
@@ -194,20 +216,34 @@ def build(src):
     get(EXIT_CAPTURE)
     branch(7, "native_wait")
     get(EXIT_CAPTURE)
-    small(2)
+    small(CAPTURE_DURING_SKIP)
     code.append(34)
-    code.append(8)
-    put(EXIT_CAPTURE)
-    branch(7, "native_cleanup")
+    branch(7, "after_early_capture")
+    clear(EXIT_CAPTURE)
+    branch(6, 0x4d7d4)
+    label("after_early_capture")
+    get(EXIT_CAPTURE)
+    small(CAPTURE_AT_EXIT)
+    code.append(34)
+    branch(7, "after_restore")
+    clear(EXIT_CAPTURE)
+    branch(6, "native_cleanup")
+    label("after_restore")
     # A loaded shortcut checkpoint should display the selected line and
     # wait for the reader rather than immediately advancing under skip.
-    code.append(8)
-    put(PENDING)
-    code.append(8)
-    put(126)
-    code.append(8)
-    put(123)
+    get(EXIT_CAPTURE)
+    small(RESTORE_DURING_SKIP)
+    code.append(34)
+    clear(EXIT_CAPTURE)
+    clear(PENDING)
+    clear(126)
+    clear(123)
+    clear(0x7ac)  # native fast-forward toggle
+    code.extend((8, 22, 17))  # discard the saved held-input flag
     system(9)  # ControlPulse
+    branch(7, "restore_wait")
+    branch(6, 0x4d7d4)
+    label("restore_wait")
     branch(6, 0x4d8a8)
     label("native_wait")
     code.extend((8, 22, 18))
@@ -279,8 +315,26 @@ def build(src):
     code.extend((20, 34))
     branch(7, "unavailable")
     code.extend((16, 2))
+    put(ROLLBACK_SLOT)
+    word(11, 9999)  # return through the native history teardown
+    code.append(5)
+
+    label("close_history")
+    get(ROLLBACK_SLOT)
+    word(11, BASE)
+    code.append(37)
+    branch(7, 0x8ac46)
+    get(ROLLBACK_SLOT)
+    word(11, BASE + RING - 1)
+    code.append(39)
+    branch(7, 0x8ac46)
+    get(ROLLBACK_SLOT)
+    clear(ROLLBACK_SLOT)
     system(40)  # Load
-    branch(6, 0x8b252)
+    system(133)  # let the engine finish loading before the caller continues
+    branch(6, 0x8ac46)
+    hook(0x8abf4, "06 46 ac 08 00", "close_history")
+
     label("unavailable")
     small(5)
     code.extend((8, 8))

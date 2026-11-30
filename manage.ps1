@@ -108,7 +108,10 @@ function Get-Entries([string[]]$Directories) {
             if (!(Test-Path -LiteralPath (Join-Path $location $profile.script) -PathType Leaf)) { continue }
             $target = Resolve-LaunchDirectory $location $profile
             $script = Join-Path $target $profile.script
-            if (!$hashes.ContainsKey($script)) { $hashes[$script] = Get-Digest $script }
+            if (!$hashes.ContainsKey($script)) {
+                try { $hashes[$script] = Get-Digest $script }
+                catch { $hashes[$script] = $null }
+            }
             $entry = [PSCustomObject]@{
                 Profile = $profile
                 Directory = $target
@@ -134,7 +137,8 @@ function Get-State($Entry, [string]$Hash) {
 function Show-Entries($Entries) {
     for ($i = 0; $i -lt $Entries.Count; $i++) {
         $entry = $Entries[$i]
-        $state = Get-State $entry (Get-Digest $entry.Script)
+        try { $state = Get-State $entry (Get-Digest $entry.Script) }
+        catch { $state = '无法读取脚本' }
         Write-Host ("{0}. {1}  [{2}]" -f ($i + 1), $entry.Profile.title, $state)
         Write-Host ("   " + $entry.Directory)
     }
@@ -187,7 +191,7 @@ function Set-Patch($Entry, [string]$Operation) {
         if (($Operation -eq 'Install' -and $hash -eq $profile.patched) -or
             ($Operation -eq 'Uninstall' -and $hash -eq $profile.original)) {
             Write-Host "$($profile.title) · $state"
-            return
+            return $false
         }
         if (Get-Process -Name @($profile.process_names) -ErrorAction SilentlyContinue) {
             throw '请退出游戏和启动器后重试。'
@@ -232,6 +236,7 @@ function Set-Patch($Entry, [string]$Operation) {
         if (!$backupFromSwap) { [IO.File]::Delete($rollback) }
         $message = if ($Operation -eq 'Install') { '安装完成，最多 64 个回跳点。' } else { '卸载完成，已恢复原脚本。' }
         Write-Host "$($profile.title) · $message"
+        return $true
     } finally {
         if ($staging) { [IO.File]::Delete($staging) }
         if ($backupStage) { [IO.File]::Delete($backupStage) }
@@ -240,15 +245,42 @@ function Set-Patch($Entry, [string]$Operation) {
 }
 
 function Invoke-Entries($Entries, [string]$Operation) {
-    $failed = $false
+    $changed = 0
+    $unchanged = 0
+    $failed = 0
     foreach ($entry in $Entries) {
-        try { Set-Patch $entry $Operation }
+        try {
+            if (Set-Patch $entry $Operation) { $changed++ }
+            else { $unchanged++ }
+        }
         catch {
-            $failed = $true
-            Write-Host "$($entry.Profile.title) · $($_.Exception.Message)" -ForegroundColor Red
+            $failed++
+            Write-Host "$($entry.Profile.title) · $($entry.Directory) · $($_.Exception.Message)" -ForegroundColor Red
         }
     }
-    return !$failed
+    if ($Entries.Count -gt 1) {
+        Write-Host "批量结果 · 完成 $changed 项，已是目标状态 $unchanged 项，失败 $failed 项。"
+    }
+    return ($failed -eq 0)
+}
+
+function Select-Entries($Entries) {
+    if (!$Entries.Count) { Write-Host '列表中没有游戏。'; return }
+    $selection = (Read-Host '游戏序号（例如 1,3，输入 * 选择全部，直接回车返回）').Trim()
+    if (!$selection) { return }
+    if ($selection -in '*','全部') { return $Entries }
+
+    $seen = [System.Collections.Generic.HashSet[int]]::new()
+    $selected = [System.Collections.Generic.List[object]]::new()
+    foreach ($token in ($selection -split '[,，、\s]+')) {
+        $index = 0
+        if (![int]::TryParse($token, [ref]$index) -or $index -lt 1 -or $index -gt $Entries.Count) {
+            Write-Host "无效的游戏序号「$token」。请重新选择。"
+            return
+        }
+        if ($seen.Add($index)) { $selected.Add($Entries[$index - 1]) }
+    }
+    return $selected.ToArray()
 }
 
 function Find-Games {
@@ -282,7 +314,7 @@ while ($true) {
     Write-Host 'FVP 文本回跳补丁 · 64'
     Show-Entries $entries
     Write-Host ''
-    Write-Host 'A  安装或升级全部   I  安装一作   U  卸载一作   D  添加或识别游戏   Q  退出'
+    Write-Host 'A  安装或升级全部   I  安装或升级（可多选）   U  卸载（可多选）   D  添加或识别游戏   Q  退出'
     switch ((Read-Host '选择操作').Trim().ToUpperInvariant()) {
         'A' { if ($entries.Count) { $null = Invoke-Entries $entries 'Install' } }
         'D' {
@@ -305,10 +337,8 @@ while ($true) {
         'Q' { exit 0 }
         { $_ -in 'I','U' } {
             $operation = if ($_ -eq 'I') { 'Install' } else { 'Uninstall' }
-            $index = 0
-            if ([int]::TryParse((Read-Host '游戏序号'), [ref]$index) -and $index -ge 1 -and $index -le $entries.Count) {
-                $null = Invoke-Entries @($entries[$index - 1]) $operation
-            } else { Write-Host '请输入列表里的游戏序号。' }
+            $selected = @(Select-Entries $entries)
+            if ($selected.Count) { $null = Invoke-Entries $selected $operation }
         }
         default { Write-Host '请选择列表里的操作。' }
     }

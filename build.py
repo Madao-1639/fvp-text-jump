@@ -16,6 +16,7 @@ SAKURA = dict(folder="さくら、もゆ。", script="Sakura.hcb",
 TITLES = ("樱花萌放", "星空的记忆 HD", "星空的记忆 Eternal Heart HD", "五彩斑斓的世界 HD")
 PREVIOUS = (
     (
+        "6fceefbbbb77db0ba0dd17da326e5e9980de3ed342952eaaf830f905ea849ff4",
         "0b2ac816c8917e6adda61150566928b3d49a990b4727ff314601c78ac38a9b32",
         "abd49f350af887c0a4e48e9d7698923e41c36d812d9e7a237e4b1bafe48e10a4",
         "549e2d380e394e6d8c43b26e19fad253524a0fcb57b8be87b932296cf5700f48",
