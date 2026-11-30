@@ -113,7 +113,8 @@ def rebuild_signatures():
         native = HERE.parent / game["folder"] / game["script"].lstrip(".")
         hcb = Hcb(native.read_bytes())
         anchors = {key: game[key] for key in
-                   ("start", "advance", "save", "skip", "resumed", "wait", "activate", "feedback")}
+                   ("start", "advance", "save", "skip", "resumed", "wait", "late_resume",
+                    "activate", "close_history", "feedback")}
         for i, pc in enumerate(game["row"]):
             anchors[f"row{i}"] = pc
         roles = {}
@@ -241,16 +242,27 @@ def recognize(directory):
     local = next((i for i in sorted(free) if all(v in free for v in range(i, i + 5))), None)
     persistent = [i for i in range(native.nonpersistent, native.nonpersistent + native.persistent)
                   if i not in native.used_globals]
-    require(local is not None and len(persistent) >= 5, "Insufficient unused HCB globals.")
+    require(local is not None and len(free) >= 7 and len(persistent) >= 5,
+            "Insufficient unused HCB globals.")
+    history, settled = sorted(free - set(range(local, local + 5)))[:2]
     first_row = anchors.pop("row0")
     second_row = anchors.pop("row1")
     click = anchors["activate"]
+    row, displayed_rows, voices = (native.ops[click + delta][2] for delta in (0, 6, 9))
+    ages = voices - 1
+    # The stock activation handler reads the voice table. The history
+    # renderer uses the preceding table to track the age of each display slot.
+    require(any((op, arg) == (23, ages) and [(o, v) for _, o, v, _ in fn[i-2:i]]
+                == [(16, 0), (16, 1)]
+                for fn in native.functions for i, (_, op, arg, _) in enumerate(fn)),
+            "Unable to identify the history age table.")
     profile = dict(anchors, script=overlay.name, project=None, exe=exe.stem,
                    sha=hashlib.sha256(translated).hexdigest(), row=(first_row, second_row),
-                   local=local, persistent=tuple(persistent[-5:]), ring=64, bank_width=24,
+                   local=local, history=history, settled=settled, persistent=tuple(persistent[-5:]),
+                   ring=64, bank_width=24,
                    wait_time=native.ops[anchors["start"]][2], voice=native.ops[first_row + 2][2],
                    skip_mode=native.ops[anchors["resumed"] + 7][2],
-                   select_vars=tuple(native.ops[click + delta][2] for delta in (0, 6, 9)),
+                   select_vars=(row, displayed_rows, ages),
                    cursor_mid=cursor_mid(directory), trailer_padding=padding)
     manifest, _ = build_hd.build(translated, profile)
     manifest.update(title=directory.name, launcher="_StartGameZH.bat",

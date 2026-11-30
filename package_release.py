@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parent
 MANAGER = (
-    "README.md", "LICENSE", "auto.py", "build.py", "build_hd.py", "build_sakura.py",
+    "README.md", "CHANGELOG.md", "LICENSE", "auto.py", "build.py", "build_hd.py", "build_sakura.py",
     "ring.py", "hd-signatures.json", "manage.ps1", "profiles.json", "使用说明.txt",
     "管理补丁.cmd", "package_release.py",
 )
