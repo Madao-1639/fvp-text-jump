@@ -1,0 +1,63 @@
+"""Rebuild the package manifest from the supported local original scripts."""
+
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+import build_hd
+import build_sakura
+
+PACKAGE = Path(__file__).resolve().parent
+WORKSPACE = PACKAGE.parent
+SAKURA = dict(folder="さくら、もゆ。", script="Sakura.hcb",
+              project="さくら、もゆ。", exe="SakuraChs")
+TITLES = ("樱花萌放", "星空的记忆 HD", "星空的记忆 Eternal Heart HD", "五彩斑斓的世界 HD")
+PREVIOUS = (
+    (
+        "0b2ac816c8917e6adda61150566928b3d49a990b4727ff314601c78ac38a9b32",
+        "abd49f350af887c0a4e48e9d7698923e41c36d812d9e7a237e4b1bafe48e10a4",
+        "549e2d380e394e6d8c43b26e19fad253524a0fcb57b8be87b932296cf5700f48",
+    ),
+    ("27a3676ce99b8869b303795ad2188e94e05452c490b87c6fd8fe0e7aa97fbf73",
+     "117adc59e7d24da7e07586659235d7ee7ab3026daf33cd02031f139f9b645975"),
+    ("3826132b89ab6a94ddade781cb4d32324b66e4a6e161899739d3e2f337502480",
+     "7ce534ab0c860f0478f15272464738bc4f25a36f1a91d53e1b7b3efa88521adf"),
+    ("f15b537d4bc33e39f52e3ab75440dd25c903a3f2be741906cf459180aa63f2a6",),
+)
+
+
+def original_script(directory, filename, legacy):
+    for path in (directory / (filename + ".fvp-jump.original"), legacy / "script.original",
+                 legacy / (filename + ".original"), directory / filename):
+        if path.is_file():
+            return path.read_bytes()
+    raise FileNotFoundError(directory / filename)
+
+
+def main():
+    manifest = []
+    for index, (game, title) in enumerate(zip((SAKURA, *build_hd.GAMES), TITLES)):
+        directory = WORKSPACE / game["folder"]
+        legacy = directory / "文本跳转补丁"
+        raw = original_script(directory, game["script"], legacy)
+        if index == 0:
+            delta, _ = build_sakura.build(raw)
+            delta["slots"] = [600, 663]
+        else:
+            delta, _ = build_hd.build(raw, game)
+        exe = game.get("exe", game["script"].lstrip(".").removesuffix(".hcb"))
+        delta.update(title=title, script=game["script"], project=game["project"], exe=exe,
+                     launcher="SakuraChs.exe" if index == 0 else "_StartGameZH.bat",
+                     process_names=["Sakura", "SakuraChs", "launch"] if index == 0
+                     else [exe, "FVPLoaderGui"],
+                     legacy_backup="Sakura.hcb.original" if index == 0 else "script.original",
+                     legacy_last_slot=663 if index == 3 else 631,
+                     previous=list(PREVIOUS[index]))
+        manifest.append(delta)
+    (PACKAGE / "profiles.json").write_text(json.dumps(manifest, indent=2), encoding="ascii")
+
+
+if __name__ == "__main__":
+    main()

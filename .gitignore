@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+dist/
+识别记录/
+*.hcb
+*.bin
+*.exe
+*.dll
+*.original
+*.lock
+*.previous
