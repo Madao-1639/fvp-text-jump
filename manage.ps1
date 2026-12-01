@@ -18,22 +18,32 @@ function Get-Profiles {
     }
 }
 
+function Test-PythonRuntime($Runtime) {
+    $arguments = @($Runtime.Args) + @('-I', '-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)')
+    try {
+        & $Runtime.Exe @arguments *> $null
+        return $LASTEXITCODE -eq 0
+    } catch {
+        return $false
+    }
+}
+
 function Find-Python {
-    if ($PythonPath) { return [PSCustomObject]@{Exe=$PythonPath; Args=@()} }
-    $packages = Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'WindowsApps') -Filter 'OpenAI.CodexPrimaryRuntime.*' -Directory -ErrorAction SilentlyContinue
-    foreach ($package in ($packages | Sort-Object Name -Descending)) {
-        $path = Join-Path $package.FullName 'dependencies\python\python.exe'
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            return [PSCustomObject]@{Exe=$path; Args=@()}
-        }
+    if ($PythonPath) {
+        $runtime = [PSCustomObject]@{Exe=$PythonPath; Args=@()}
+        if (Test-PythonRuntime $runtime) { return $runtime }
+        throw '-PythonPath 指定的解释器无法运行，或版本低于 Python 3.9。'
     }
-    $python = Get-Command python.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($python -and $python.Source -notlike '*\Microsoft\WindowsApps\python.exe') {
-        return [PSCustomObject]@{Exe=$python.Source; Args=@()}
+
+    $commands = Get-Command python.exe, python3.exe, py.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -notmatch '\\Microsoft\\WindowsApps\\python3?\.exe$' }
+    foreach ($command in $commands) {
+        $runtime = [PSCustomObject]@{Exe=$command.Source; Args=@()}
+        if ($command.Name -eq 'py.exe') { $runtime.Args = @('-3') }
+        if (Test-PythonRuntime $runtime) { return $runtime }
     }
-    $py = Get-Command py.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($py) { return [PSCustomObject]@{Exe=$py.Source; Args=@('-3')} }
-    throw '自动识别需要 Python 3。可启动管理器时指定 -PythonPath。'
+
+    throw '自动识别需要 Python 3.9 或更新版本。请安装 Python 并加入 PATH，或通过 -PythonPath 指定解释器。'
 }
 
 function Register-AutomaticProfile([string]$Directory) {

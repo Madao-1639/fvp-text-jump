@@ -32,7 +32,7 @@
 
 在管理器按 **D** 选择游戏目录。自动识别目前适用于同结构的 FVP HD 版本，目录需包含 `_StartGameZH.bat`、FVPLoader、原版 HCB 和对应的汉化 HCB。工具通过对话、历史、存读档字节码结构和汉化跳转进行匹配，通过后再选择安装。其他结构需要额外适配。
 
-预置补丁的安装和卸载使用 Windows PowerShell。自动识别使用 Python 3.9 或更新版本，可通过 `-PythonPath` 指定解释器，例如从命令行执行 `管理补丁.cmd -PythonPath "C:\Python313\python.exe"`。
+预置补丁的安装和卸载使用 Windows PowerShell。自动识别需要 Python 3.9 或更新版本，管理器会从 `PATH` 查找 Python，或通过 Windows 的 `py -3` 启动。可用 `-PythonPath` 优先指定解释器，例如从命令行执行 `管理补丁.cmd -PythonPath "C:\Python313\python.exe"`。
 
 ## 开发与反馈
 

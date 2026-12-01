@@ -24,4 +24,4 @@ A 直接安装或升级全部游戏，D 添加或自动识别其他位置的游�
 自动模式适用于使用 _StartGameZH.bat、FVPLoader 并保留原版与汉化 HCB 的兼容版本。识别记录保存在管理器目录，可用于后续卸载。其他结构仍需要适配。
 管理器通过 SHA-256 核对每个安装和卸载目标。
 原脚本备份保存在游戏目录或此前的补丁目录。卸载时会校验备份并恢复原脚本。
-管理已识别的版本只需 Windows PowerShell。自动识别使用 Python 3，可使用本机 Codex 的 Python 或系统安装。维护者可通过 build.py 重新生成预置 profiles.json。
+管理已识别的版本只需 Windows PowerShell。自动识别需要 Python 3.9 或更新版本，管理器从 PATH 查找 Python，或通过 Windows 的 py -3 启动。也可用 -PythonPath 指定解释器。维护者可通过 build.py 重新生成预置 profiles.json。
