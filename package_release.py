@@ -14,7 +14,7 @@ MANAGER = (
     "管理补丁.cmd", "package_release.py",
 )
 SLUGS = ("sakura-moyu", "hoshimemo-hd", "hoshimemo-eh-hd", "iroseka-hd",
-         "white-eternity-fhd", "white-eternity-finale-fhd")
+         "white-eternity-fhd", "white-eternity-finale-fhd", "irohika-hd", "akaseka-hd")
 
 
 def command(action):

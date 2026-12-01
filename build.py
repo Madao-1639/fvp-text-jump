@@ -15,8 +15,9 @@ WORKSPACE = PACKAGE.parent
 SAKURA = dict(folder="さくら、もゆ。", script="Sakura.hcb",
               project="さくら、もゆ。", exe="SakuraChs")
 TITLES = ("樱花萌放", "星空的记忆 HD", "星空的记忆 Eternal Heart HD", "五彩斑斓的世界 HD",
-          "星辰恋曲的白色永恒 FHD", "星辰恋曲的白色永恒 Finale FHD")
-GAMES = (SAKURA, *build_hd.GAMES, *build_hd.FHD_GAMES)
+          "星辰恋曲的白色永恒 FHD", "星辰恋曲的白色永恒 Finale FHD",
+          "五彩斑斓的曙光 HD", "映入红瞳的世界 HD")
+GAMES = (SAKURA, *build_hd.GAMES, *build_hd.FHD_GAMES, build_hd.IROHIKA_HD, build_hd.AKASEKA_HD)
 PREVIOUS = (
     (
         "6fceefbbbb77db0ba0dd17da326e5e9980de3ed342952eaaf830f905ea849ff4",
@@ -49,41 +50,49 @@ def original_script(directory, filename, legacy):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--workspace", type=Path, default=WORKSPACE)
-    parser.add_argument("--fhd-only", action="store_true",
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--fhd-only", action="store_true",
                         help="Rebuild the two AstralAir FHD profiles using the existing manifest.")
+    selection.add_argument("--only", nargs="+", choices=tuple(game["script"] for game in GAMES),
+                           help="Rebuild only these HCB profiles using the existing manifest.")
     args = parser.parse_args()
     output = PACKAGE / "profiles.json"
-    manifest = []
-    first_fhd = len(GAMES) - len(build_hd.FHD_GAMES)
+    selected = args.only
     if args.fhd_only:
-        fhd_scripts = {game["script"] for game in build_hd.FHD_GAMES}
-        manifest = [profile for profile in json.loads(output.read_text("ascii"))
-                    if profile["script"] not in fhd_scripts]
-    for index in range(first_fhd if args.fhd_only else 0, len(GAMES)):
-        game, title = GAMES[index], TITLES[index]
+        selected = [game["script"] for game in build_hd.FHD_GAMES]
+    manifest = {}
+    if selected:
+        manifest = {profile["script"]: profile for profile in json.loads(output.read_text("ascii"))}
+    for index, (game, title) in enumerate(zip(GAMES, TITLES)):
+        script = game["script"]
+        if selected and script not in selected:
+            continue
+        inline_fhd = game in build_hd.FHD_GAMES
         directory = args.workspace / game["folder"]
         legacy = directory / "文本跳转补丁"
-        raw = original_script(directory, game["script"], legacy)
+        raw = original_script(directory, script, legacy)
         if index == 0:
             delta, _ = build_sakura.build(raw)
             delta["slots"] = [600, 663]
         else:
             delta, _ = build_hd.build(raw, game)
-        exe = game.get("exe", game["script"].lstrip(".").removesuffix(".hcb"))
+        exe = game.get("exe", script.lstrip(".").removesuffix(".hcb"))
         launcher = game.get("launcher", "SakuraChs.exe" if index == 0 else "_StartGameZH.bat")
         if index == 0:
             processes = ["Sakura", "SakuraChs", "launch"]
-        elif index >= first_fhd:
+        elif inline_fhd:
             processes = [exe, Path(launcher).stem]
         else:
             processes = [exe, "FVPLoaderGui"]
-        delta.update(title=title, script=game["script"], project=game["project"], exe=exe,
+        earlier = PREVIOUS[index] if index < len(PREVIOUS) else game.get("previous", ())
+        last_slot = game.get("legacy_last_slot", 599 if inline_fhd else (663 if index == 3 else 631))
+        delta.update(title=title, script=script, project=game["project"], exe=exe,
                      launcher=launcher, process_names=processes,
                      legacy_backup="Sakura.hcb.original" if index == 0 else "script.original",
-                     legacy_last_slot=599 if index >= first_fhd else (663 if index == 3 else 631),
-                     previous=list(PREVIOUS[index]) if index < len(PREVIOUS) else [])
-        manifest.append(delta)
-    output.write_text(json.dumps(manifest, indent=2), encoding="ascii")
+                     legacy_last_slot=last_slot, previous=list(earlier))
+        manifest[script] = delta
+    ordered = [manifest[game["script"]] for game in GAMES if game["script"] in manifest]
+    output.write_text(json.dumps(ordered, indent=2), encoding="ascii")
 
 
 if __name__ == "__main__":

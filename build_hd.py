@@ -59,6 +59,30 @@ FHD_GAMES = (
          ring=64, bank_width=24, wait_time=236, voice=292, skip_mode=125, cursor_mid=960),
 )
 
+IROHIKA_HD = dict(
+    folder="五彩斑斓的曙光HD", script=".irohika.hcb", project="irohika_hd", exe="irohika_HD",
+    sha="feb0793d045597c327db61a6bbf15b1315efb68b13f2ddbd405dbac264bff054",
+    start=0x44462, row=(0x44555, 0x446E6), advance=0x44A67, save=0x2C8CD,
+    skip=0x44CAD, resumed=0x44CEA, wait=0x44D8E, late_resume=0x44ECF,
+    activate=0x79A94, close_history=0x79457, select_vars=(1030, 1041, 1038),
+    feedback=0x4B7EA, local=1543, history=1490, settled=1491,
+    persistent=(3192, 2797, 2798, 2799, 2800), ring=64, bank_width=24,
+    wait_time=232, voice=280, skip_mode=124, cursor_mid=960, legacy_last_slot=599,
+)
+
+AKASEKA_HD = dict(
+    folder="映入红瞳的世界 HD", script=".akaseka.hcb", project="akaseka_hd", exe="akaseka_HD",
+    sha="bec63a5f0c67b1cb8cfeec4542f872b59ff64c36c91d0779399eeccc2257e3b0",
+    start=0x493DE, row=(0x4955F, 0x496F0), advance=0x49AE4, save=0x3792F,
+    wait=0x49E06, snapshot_dispatch=0x49F42, snapshot_ready=0x49F4A,
+    cleanup=0x4A364, cleanup_call=0x4A373, close_history=0x79CA5,
+    # 0x42B is the visible row's history age. 0x42C holds its voice data.
+    activate=0x7A2E2, select_vars=(0x423, 0x42E, 0x42B), feedback=0x507EF,
+    local=1572, history=1519, settled=1520, persistent=(3663, 3032, 3033, 3034, 3035),
+    ring=64, bank_width=24, wait_time=232, voice=280, skip_mode=124, cursor_mid=960,
+    legacy_last_slot=599, previous=("9e7eadc3a80158bd2de702f1e638bba5cb86870e997c343bbdc28a8c132edd07",),
+)
+
 # For a shared native snapshot call, remember which shortcut owns its return PC.
 CAPTURE_WHILE_SKIPPING, CAPTURE_AT_CLEANUP = 1, 2
 RESTORED_WHILE_SKIPPING = 3
@@ -85,6 +109,7 @@ def build(src, game):
     activate = game["activate"]
     wait = game["wait"]
     single_snapshot = "snapshot_return" in game
+    deferred_snapshot = "snapshot_ready" in game
     boundary = struct.unpack_from("<I", src)[0] if single_snapshot else len(src)
     trailer_padding = 0 if single_snapshot else game.get("trailer_padding", 1)
     code = bytearray()
@@ -147,6 +172,36 @@ def build(src, game):
             raise ValueError(f"Unexpected bytecode at 0x{pos:X}")
         edits.append((pos, b"\x06" + struct.pack("<I", labels[target]) + b"\x04" * (len(expected) - 5)))
 
+    def reserve_checkpoint():
+        get(current_checkpoint)
+        when_false("new_checkpoint")
+        get(current_checkpoint)
+        put(pending)
+        jump("reserve_slot")
+        label("new_checkpoint")
+        call("reserve_history")
+        increment(generation)
+        get(generation)
+        put(current_checkpoint)
+        get(generation)
+        put(pending)
+        label("reserve_slot")
+        get(pending)
+        small(0)
+        call("mark")
+
+    def write_checkpoint(continue_at):
+        get(pending)
+        when_false(continue_at)
+        get(pending)
+        slot_number()
+        syscall(96)   # SaveWrite
+        syscall(133)  # wait for the queued write
+        get(pending)
+        small(1)
+        call("mark")
+        clear(pending)
+
     label("start")
     clear(pending)
     clear(needs_capture)
@@ -204,7 +259,7 @@ def build(src, game):
     label("prepare")
     get(needs_capture)
     when_false("native_prepare")
-    if single_snapshot:
+    if single_snapshot or deferred_snapshot:
         clear(needs_capture)
     else:
         get(settled)
@@ -219,54 +274,81 @@ def build(src, game):
         small(2)
         put(needs_capture)
         label("capture_current")
-    get(current_checkpoint)
-    when_false("new_checkpoint")
-    get(current_checkpoint)
-    put(pending)
-    jump("reserve_slot")
-    label("new_checkpoint")
-    call("reserve_history")
-    increment(generation)
-    get(generation)
-    put(current_checkpoint)
-    get(generation)
-    put(pending)
-    label("reserve_slot")
-    get(pending)
-    small(0)
-    call("mark")
+    reserve_checkpoint()
     label("native_prepare")
-    word(11, 246)
-    small(0)
-    jump(capture + 8)
-    hook(capture + 3, "0b f6 00 0c 00", "prepare")
+    if deferred_snapshot:
+        # This engine version yields in the dialogue caller after SaveCreate.
+        dispatch = game["snapshot_dispatch"]
+        ready = game["snapshot_ready"]
+        cleanup = game["cleanup"]
+        cleanup_call = game["cleanup_call"]
+        if src[dispatch + 5:ready] != b"\x03\x85\x00":
+            raise ValueError(f"Unexpected snapshot yield at 0x{dispatch + 5:X}")
+        call(capture)
+        jump(dispatch + 5)
+        hook(dispatch, struct.pack("<BI", 2, capture).hex(), "prepare")
 
-    label("after_snapshot")
-    when_false("write")
-    clear(pending)
-    if single_snapshot:
+        label("after_snapshot")
+        emit(20)
+        put_local(19)
+        get_local(19)
+        emit(9, 34)
+        when_false("write")
+        clear(pending)
+        clear(settled)
+        get(pause_request)
+        when_false("native_return")
+        call("finish_rollback")
+        emit(8)
+        put_local(17)
+        jump("native_return")
+        label("write")
+        write_checkpoint("after_write")
+        label("after_write")
         get(settled)
-        when_false(capture + 0x2A)
-        get(settled)
-        small(2)
-        emit(26)
+        when_false("native_return")
+        clear(settled)
+        jump("native_cleanup")
+        label("native_return")
+        get_local(19)
+        jump(ready + 5)
+        hook(ready, "14 16 13 10 13", "after_snapshot")
+
+        # Fast-forward can bypass the dialogue wait entirely. Enter its setup
+        # once to capture initialized locals, then return to the original exit.
+        label("before_cleanup")
+        get(needs_capture)
+        when_false("native_cleanup")
+        emit(9)
         put(settled)
-    jump(capture + 0x2A)  # native post-load repaint
-    label("write")
-    get(pending)
-    when_false(capture + 0x2F)
-    get(pending)
-    slot_number()
-    syscall(96)   # SaveWrite
-    syscall(133)  # wait for the queued write
-    get(pending)
-    small(1)
-    call("mark")
-    clear(pending)
-    jump(capture + 0x2F)
-    hook(capture + 0x25, "07 " + struct.pack("<I", capture + 0x2F).hex(), "after_snapshot")
+        jump(wait)
+        label("native_cleanup")
+        call(cleanup_call)
+        jump(cleanup + 5)
+        hook(cleanup, struct.pack("<BI", 2, cleanup_call).hex(), "before_cleanup")
+    else:
+        word(11, 246)
+        small(0)
+        jump(capture + 8)
+        hook(capture + 3, "0b f6 00 0c 00", "prepare")
 
-    if not single_snapshot:
+        label("after_snapshot")
+        when_false("write")
+        clear(pending)
+        if single_snapshot:
+            get(settled)
+            when_false(capture + 0x2A)
+            get(settled)
+            small(2)
+            emit(26)
+            put(settled)
+        jump(capture + 0x2A)  # native post-load repaint
+        label("write")
+        write_checkpoint(capture + 0x2F)
+        jump(capture + 0x2F)
+        hook(capture + 0x25, "07 " + struct.pack("<I", capture + 0x2F).hex(), "after_snapshot")
+
+    if not single_snapshot and not deferred_snapshot:
         # Enter the original snapshot call even if held input bypasses it.
         site = game["skip"]
         label("held_input")
@@ -364,7 +446,7 @@ def build(src, game):
         put_local(18)
         jump(after + 13)
         hook(after, native_after.hex(), "snapshot_return")
-    else:
+    elif not deferred_snapshot:
         label("resume")
         get(pause_request)
         when_false("native_input")

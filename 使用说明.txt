@@ -11,12 +11,14 @@ A 直接安装或升级全部游戏，D 添加或自动识别其他位置的游�
 五彩斑斓的世界 HD
 星辰恋曲的白色永恒 FHD 本体
 星辰恋曲的白色永恒 Finale FHD
+五彩斑斓的曙光 HD
+映入红瞳的世界 HD
 
-安装后，樱花萌放用 SakuraChs.exe，三部 HD 游戏用各自的 _StartGameZH.bat。星辰恋曲的白色永恒 FHD 本体用 WhiteEternityCHS.exe，Finale 用 WhiteEternityFD_CHS.exe。
+安装后，樱花萌放用 SakuraChs.exe，五部 HD 游戏用各自的 _StartGameZH.bat。星辰恋曲的白色永恒 FHD 本体用 WhiteEternityCHS.exe，Finale 用 WhiteEternityFD_CHS.exe。
 打开历史记录，点击游戏画面中线右侧的高亮行回跳，左侧保留语音重播。
 每作最多保留最近 64 个回跳点，各自使用存档目录下的 s600.bin 至 s663.bin。
 
-升级三部 HD 的回跳补丁后，回跳索引从接下来读到的台词重新建立。普通存档仍可读，旧回跳文件会随槽位循环使用逐步被替换。
+从 1.01 以前的补丁升级星空的记忆 HD、星空的记忆 Eternal Heart HD 或五彩斑斓的世界 HD 时，回跳点从接下来读到的台词开始重建。普通存档仍可读。
 
 添加新游戏时，选 D 并输入游戏目录。管理器会对照同系列 FVP HD 的对话、历史和存读档结构，核对原版 HCB 与汉化 HCB 的差异。识别成功后，选 I 安装。
 自动模式适用于使用 _StartGameZH.bat、FVPLoader 并保留原版与汉化 HCB 的兼容版本。识别记录保存在管理器目录，可用于后续卸载。其他结构仍需要适配。

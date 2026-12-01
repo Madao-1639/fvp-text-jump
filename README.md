@@ -10,21 +10,23 @@
 
 | 下载包 | 适用游戏 |
 | --- | --- |
-| `fvp-text-jump-manager` | 管理六作，并可尝试识别同结构的兼容 HCB |
+| `fvp-text-jump-manager` | 管理八作，并可尝试识别同结构的兼容 HCB |
 | `fvp-text-jump-sakura-moyu` | 樱花萌放 |
 | `fvp-text-jump-hoshimemo-hd` | 星空的记忆 HD |
 | `fvp-text-jump-hoshimemo-eh-hd` | 星空的记忆 Eternal Heart HD |
 | `fvp-text-jump-iroseka-hd` | 五彩斑斓的世界 HD |
 | `fvp-text-jump-white-eternity-fhd` | 星辰恋曲的白色永恒 FHD 本体 |
 | `fvp-text-jump-white-eternity-finale-fhd` | 星辰恋曲的白色永恒 Finale FHD |
+| `fvp-text-jump-irohika-hd` | 五彩斑斓的曙光 HD |
+| `fvp-text-jump-akaseka-hd` | 映入红瞳的世界 HD |
 
 **统一管理器**。解压到单独文件夹，把它和游戏文件夹放在同一级。关闭游戏后运行 `管理补丁.cmd`。按 **I** 安装或升级，按 **U** 卸载。输入一个序号可操作单作，输入 `1,3` 可批量操作第 1、3 作，输入 `*` 可选择当前列表中的全部游戏。按 **A** 可直接安装或升级全部，按 **D** 可添加其他位置的游戏。
 
 **独立补丁**。把 ZIP 里的整个补丁文件夹放到对应游戏目录下，双击 `安装.cmd`。卸载时关闭游戏，再运行同目录的 `卸载.cmd`。请保留安装时生成的原脚本备份。
 
-樱花萌放用 `SakuraChs.exe` 启动，三部 HD 游戏用 `_StartGameZH.bat`。星辰恋曲的白色永恒 FHD 本体用 `WhiteEternityCHS.exe`，Finale 用 `WhiteEternityFD_CHS.exe`。在游戏历史记录里点击画面中线右侧的高亮行回跳，左侧仍可重播语音。
+樱花萌放用 `SakuraChs.exe` 启动，五部 HD 游戏用各自的 `_StartGameZH.bat`。星辰恋曲的白色永恒 FHD 本体用 `WhiteEternityCHS.exe`，Finale 用 `WhiteEternityFD_CHS.exe`。在游戏历史记录里点击画面中线右侧的高亮行回跳，左侧仍可重播语音。
 
-旧存档可继续读取。升级三部 HD 的回跳补丁后，回跳点从接下来读到的台词开始重建。第 65 个点会覆盖最早的点。回跳专用槽为 `s600.bin` 至 `s663.bin`。若这些槽已有非本补丁的存档，安装器会提示。
+旧存档可继续读取。从 1.01 以前的补丁升级《星空的记忆 HD》《星空的记忆 Eternal Heart HD》或《五彩斑斓的世界 HD》时，回跳点从接下来读到的台词开始重建。第 65 个点会覆盖最早的点。回跳专用槽为 `s600.bin` 至 `s663.bin`。若这些槽已有非本补丁的存档，安装器会提示。
 
 ## HCB 自动识别
 
@@ -38,7 +40,7 @@
 - `auto.py` 负责 HCB 结构匹配。已验证的函数签名位于 `hd-signatures.json`。
 - `build_hd.py`、`build_sakura.py` 和 `ring.py` 构建字节码差分。`profiles.json` 保存可直接使用的预置差分。
 - `python package_release.py` 根据预置差分生成统一管理器和各作独立下载包。
-- 执行 `python build.py --workspace <游戏所在目录>` 可重建预置差分。只重建两部 FHD 时加上 `--fhd-only`。目录名称见构建脚本。
+- 执行 `python build.py --workspace <游戏所在目录>` 可重建预置差分。只重建两部 FHD 时加上 `--fhd-only`，或用 `--only .irohika.hcb .akaseka.hcb` 只重建新增两作。目录名称见构建脚本。
 
 欢迎开 Issue 或提交 PR。反馈兼容性问题时，请提供游戏名称、版本、汉化入口、HCB 的 SHA-256 和复现步骤。请勿在 Issue 中上传游戏脚本、资源或存档。
 
