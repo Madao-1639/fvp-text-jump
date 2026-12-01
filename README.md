@@ -36,6 +36,8 @@
 
 ## 开发与反馈
 
+回跳原理以《樱花萌放》为例，附补丁前后的 HCB 字节码、控制流 IR 和反编译命令。[查看技术文档](docs/hcb-text-jump.md)
+
 - `manage.ps1` 负责识别、安装和卸载。
 - `auto.py` 负责 HCB 结构匹配。已验证的函数签名位于 `hd-signatures.json`。
 - `build_hd.py`、`build_sakura.py` 和 `ring.py` 构建字节码差分。`profiles.json` 保存可直接使用的预置差分。
