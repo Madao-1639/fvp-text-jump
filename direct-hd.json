@@ -35,6 +35,24 @@
       "native": "akaseka.hcb",
       "script": ".akaseka.hcb",
       "translation_sha256": "bec63a5f0c67b1cb8cfeec4542f872b59ff64c36c91d0779399eeccc2257e3b0"
+    },
+    {
+      "native": "WhiteEternity.hcb",
+      "script": "WhiteEternity-CN.chb",
+      "translation_sha256": "d33737fac252f4e5855172a626ed84a4c37732927d63100b7fa1a387158b3e23",
+      "embedded_only": true
+    },
+    {
+      "native": "WhiteEternity.hcb",
+      "script": "WhiteEternity.bch",
+      "translation_sha256": "96096408959cd1d26008a9498e737d72bb02ae653ef104c664cff5eccf295fa0",
+      "embedded_only": true
+    },
+    {
+      "native": "AstralAirFinale.hcb",
+      "script": "AstralAir_FHD_Finale-CN.chb",
+      "translation_sha256": "18786447b409a2f9ee623eab5ece036e4fe78868b4cca22938a831cdf589d46d",
+      "embedded_only": true
     }
   ]
 }

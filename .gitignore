@@ -5,6 +5,8 @@ embedded-hd/
 fvp-text-jump-manager-local-hd-*.zip
 识别记录/
 *.hcb
+*.chb
+*.bch
 *.bin
 *.exe
 *.dll

@@ -3,8 +3,11 @@ FVP 统一文本回跳补丁
 双击「管理补丁.cmd」。按 I 安装或升级，按 U 卸载。输入一个序号可操作单作，输入 1,3 可批量操作第 1、3 作，输入 * 可选择列表中的全部游戏。
 A 直接安装或升级全部游戏，D 添加或自动识别其他位置的游戏。
 安装后按 L 选择一个游戏并校验启动。独立包使用「启动补丁.cmd」。
-T 为直接安装。适用于下列五部带 HD 标记的游戏，兼容的日文原版目录也可安装。普通版还需输入汉化 2.2 原始 .7z 路径。I 为增量安装，保留当前汉化。
+T 为直接安装。普通版需要提供汉化 2.2 原始 .7z，支持五部带 HD 标记的游戏。I 为增量安装，保留当前汉化。
 本地内置版（manager-local-hd）按 T 只需输入游戏目录。直接安装需要 Python 3.9 或更新版本，导入 .7z 时还使用 Windows 自带的 tar.exe。字体文件放入游戏的 font 目录，请按原汉化说明安装。用 U 卸载并恢复安装前的文件，请保留 .fvp-jump-direct 备份记录。
+文件名带 -huohua 的内置版支持 ZIP 版的本篇 FHD 和 7z 版的 Finale FHD。按 T 分别选择两作的游戏目录，管理器会安装汉化、回跳和界面视频资源，从 graph_bs.bin 准备立绘，并配置 FVPLoader 的游戏目标和字体选项。完成后按 L 启动中文游戏，按 U 恢复。汉化由 X'moe 汉化组、huohua_离民和 KanadeKuro 提供。先前通过其他内置版安装的游戏，请先用原管理器卸载。
+本篇轻量内置版也从 graph_bs.bin 准备立绘，并用 WhiteEternity_FHD-CN.exe 启动。
+文件名带 -ui 的内置版改用本篇 UI 和视频补全汉化。游戏目录需含 WhiteEternity.hcb 和 WhiteEternity_FHD.exe，完整路径应使用 ASCII 字符。按 T 安装 WhiteEternity.bch、界面资源、视频、启动文件及字体，再按 L 通过 WhiteEternityCHS.exe 启动。该汉化由 X'moe 汉化组、jyxjyx1234／ALyCE 移植及 KanadeKuro 补全。
 管理器默认检查所在目录的上一级及其中的游戏目录。FVPLoader 的启动配置若指向另一份有效副本，列表会显示实际生效的目录。
 
 当前支持的中文脚本版本

@@ -10,6 +10,7 @@
 
 | 下载包 | 适用游戏 |
 | --- | --- |
+| `fvp-text-jump-manager-local-hd-7games-huohua` | 七作直接安装汉化及回跳，同时支持普通管理器的增量功能 |
 | `fvp-text-jump-manager` | 管理八作，并可尝试识别同结构的兼容 HCB |
 | `fvp-text-jump-sakura-moyu` | 樱花萌放 |
 | `fvp-text-jump-hoshimemo-hd` | 星空的记忆 HD |
@@ -20,7 +21,7 @@
 | `fvp-text-jump-irohika-hd` | 五彩斑斓的曙光 HD |
 | `fvp-text-jump-akaseka-hd` | 映入红瞳的世界 HD |
 
-**统一管理器**。解压到单独文件夹，把它和游戏文件夹放在同一级。关闭游戏后运行 `管理补丁.cmd`。按 **I** 安装或升级，按 **U** 卸载。输入一个序号可操作单作，输入 `1,3` 可批量操作第 1、3 作，输入 `*` 可选择当前列表中的全部游戏。按 **A** 可直接安装或升级全部，按 **D** 可添加其他位置的游戏。
+**统一管理器**。解压到单独文件夹，把它和游戏文件夹放在同一级。关闭游戏后运行 `管理补丁.cmd`。按 **I** 增量安装或升级，按 **U** 卸载。输入一个序号可操作单作，输入 `1,3` 可批量操作第 1、3 作，输入 `*` 可选择当前列表中的全部游戏。按 **A** 对全部已识别游戏执行增量安装，按 **D** 添加其他位置的游戏。
 
 **独立补丁**。把 ZIP 里的整个补丁文件夹放到对应游戏目录下，双击 `安装.cmd`。卸载时关闭游戏，再运行同目录的 `卸载.cmd`。请保留安装时生成的原脚本备份。
 
@@ -33,6 +34,14 @@
 直接安装和卸载需要 Python 3.9 或更新版本，解压使用 Windows 的 `tar.exe`。字体文件在游戏的 `font` 目录，字体安装和游戏内选择请按随附的汉化说明操作。启动用 **L**。按 **U** 恢复安装前的文件，原先不存在的汉化文件会移除。安装过程中断也可用 **U** 恢复。请保留游戏目录下的 `.fvp-jump-direct` 备份记录。
 
 本地内置版按 **T** 只需输入目标游戏目录，安装时直接使用包内预合成的 HCB。构建这版时，给 `package_release.py` 传入 `--embedded-hd-root <存放两部星空的记忆和五彩斑斓的世界 HD 的目录>` 和 `--hd-translation-pack <2.2 汉化原包>`。构建器保留前三作的本机兼容汉化，并从原包取出《曙光 HD》和《映入红瞳的世界 HD》的汉化资源。后两作安装时会检查目标日文 HCB 的字节码布局。
+
+构建时加上 `--astral-huohua-main <本篇 ZIP>` 和 `--astral-huohua-finale <Finale 7z>`，可加入两部 FHD 的离民移植补全汉化，保留各自的中文界面和视频。编包时可用 `--seven-zip` 指定 7-Zip。玩家按 **T** 选择各自的游戏目录后，管理器校验日文 HCB，从游戏自带的 `graph_bs.bin` 准备立绘，并写入指向当前游戏的 FVPLoader 字体配置。按 **L** 通过 FVPLoader 启动，按 **U** 恢复。汉化文本来自 X'moe 汉化组，由 huohua_离民移植、KanadeKuro 补全。已有兼容汉化也可以用 **I** 增量安装。
+
+七作内置版约 582 MiB，新增的三段 WMV 视频约 501 MiB，中文界面图像约 41 MiB。按需下载普通管理器或旧的较小内置包也可。 [1.06 发布页](../../releases/tag/1.06)
+
+`--astral-translation-pack <移植汉化修正补丁.rar>` 也可构建本篇轻量版，用 `WhiteEternity_FHD-CN.exe` 直接启动。
+
+使用 `--astral-ui-pack <UI 与视频补全版 ZIP>` 构建另一种本篇内置版，包含 X'moe 汉化组、jyxjyx1234／ALyCE 移植及 KanadeKuro 补全的 `WhiteEternity.bch`、界面、视频、字体和启动文件。该版本使用 `WhiteEternityCHS.exe` 启动，游戏路径需要使用 ASCII 字符。两种本篇内置版各使用独立的管理器压缩包。 [UI 与视频补全版](https://www.moyu.moe/resource/6109)
 
 樱花萌放用 `SakuraChs.exe` 启动，五部 HD 游戏用各自的 `_StartGameZH.bat`。星辰恋曲的白色永恒 FHD 本体用 `WhiteEternityCHS.exe`，Finale 用 `WhiteEternityFD_CHS.exe`。在游戏历史记录里点击画面中线右侧的高亮行回跳，左侧仍可重播语音。
 
@@ -48,7 +57,7 @@
 
 ## 开发与反馈
 
-回跳原理以《樱花萌放》为例，附补丁前后的 HCB 字节码、控制流 IR 和反编译命令。[查看技术文档](docs/hcb-text-jump.md)
+技术文档包括《樱花萌放》补丁前后的 HCB 字节码、控制流 IR、反编译命令，以及 1.06 的本篇和 Finale CHB 变更与内置安装流程。[查看技术文档](docs/hcb-text-jump.md)
 
 - `manage.ps1` 负责识别、安装和卸载。
 - `auto.py` 负责 HCB 结构匹配。已验证的函数签名位于 `hd-signatures.json`。

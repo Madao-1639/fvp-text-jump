@@ -6,6 +6,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility
 $root = Split-Path -Parent $PSScriptRoot
 $builtInProfiles = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'profiles.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $autoProfiles = Join-Path $PSScriptRoot '识别记录'
@@ -106,6 +107,19 @@ function Read-LoaderTarget([string]$Config) {
     [Text.Encoding]::Unicode.GetString($bytes, 20, 2 * $length).TrimEnd([char]0)
 }
 
+function Confirm-AstralLoader([string]$Directory, [string]$Target) {
+    $cache = Join-Path $Directory 'FVPLOG.ini'
+    if (!(Test-Path -LiteralPath $cache -PathType Leaf)) { throw '缺少白永汉化启动配置。请用 T 直接安装。' }
+    $cached = Read-LoaderTarget $cache
+    $expected = Join-Path $Directory $Target
+    if ($cached -ne $expected) { throw 'FVPLoader 配置未指向当前目录的中文启动程序。请卸载后在当前目录重新安装。' }
+    $data = [IO.File]::ReadAllBytes($cache)
+    $length = [BitConverter]::ToUInt32($data, 16)
+    if ($data.Length -ne (23 + 2 * $length) -or $data[-1] -ne 1) {
+        throw 'FVPLoader 的字体设置未启用。请检查汉化启动配置。'
+    }
+}
+
 function Resolve-LaunchDirectory([string]$Directory, $Profile) {
     # The legacy FVPLoader cache can point to the executable of a moved copy.
     $config = Join-Path $Directory 'FVPLOG.ini'
@@ -130,6 +144,8 @@ function Get-Entries([string[]]$Directories) {
         $location = (Resolve-Path -LiteralPath $directory).Path
         $record = Read-DirectRecord $location
         foreach ($profile in $profiles) {
+            if ($record -and $record.script -ne $profile.script) { continue }
+            if ($record -and $record.original -and $record.original -ne $profile.original) { continue }
             if ($record -and $record.script -eq $profile.script) { $target = $location }
             else {
                 if (!(Test-Path -LiteralPath (Join-Path $location $profile.script) -PathType Leaf)) { continue }
@@ -183,6 +199,24 @@ function Start-PatchedGame($Entry) {
         if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw '找不到原汉化启动入口。' }
         if ($profile.launcher -ne '_StartGameZH.bat') {
             if ([IO.Path]::GetExtension($launcher) -ne '.exe') { throw '无法确认汉化启动入口。' }
+            if ($profile.local_sprites -or $profile.ui_port) {
+                if ($profile.ui_port -and $directory -match '[^\x00-\x7F]') { throw '此汉化启动器需要全英文游戏路径。' }
+                foreach ($file in $profile.launch_hashes.PSObject.Properties) {
+                    $target = Join-Path $directory $file.Name
+                    if (!(Test-Path -LiteralPath $target -PathType Leaf) -or (Get-Digest $target) -ne $file.Value) {
+                        throw "汉化启动文件校验失败。$($file.Name)"
+                    }
+                }
+                $extension = [IO.Path]::GetExtension($profile.script)
+                $scripts = @(Get-ChildItem -LiteralPath $directory -File -Force -Filter ('*' + $extension))
+                if ($scripts.Count -ne 1 -or $scripts[0].FullName -ne $Entry.Script) {
+                    throw '存在多个汉化脚本或找不到已校验的脚本，无法确认启动目标。'
+                }
+                if ($profile.local_sprites -and !(Test-Path -LiteralPath (Join-Path $directory 'graph_bs') -PathType Container)) {
+                    throw '缺少汉化所需的 graph_bs 立绘目录。请检查安装。'
+                }
+                if ($profile.loader_target) { Confirm-AstralLoader $directory $profile.loader_target }
+            }
             Start-Process -FilePath $launcher -WorkingDirectory $directory
             return
         }
@@ -262,22 +296,29 @@ function Invoke-DirectAction([string]$Operation, [string]$Directory, [string]$Ar
         $spec = @($config.games | Where-Object { $_.script -eq $record.script })
     } else {
         if ($record) { throw '这个目录已直接安装。请先卸载再更换。' }
+        $bundle = $null
+        if (!$Archive -and (Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf)) {
+            $bundle = Get-Content -LiteralPath $embeddedHdIndex -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
         $spec = @($config.games | Where-Object {
             $native = Join-Path $location $_.native
-            (Test-Path -LiteralPath $native -PathType Leaf) -and
+            (($bundle -and $bundle.games.($_.script)) -or ($Archive -and !$_.embedded_only)) -and
+                (Test-Path -LiteralPath $native -PathType Leaf) -and
                 (!$_.native_sha256 -or (Get-Digest $native) -eq $_.native_sha256)
         })
     }
     if ($spec.Count -ne 1) { throw '无法确认目标 HD 游戏或底版。请选择对应的游戏目录。' }
-    $sourceHash = $spec[0].translation_sha256
+    $sourceHash = if ($record -and $record.original) { $record.original } else { $spec[0].translation_sha256 }
     if ($Operation -eq 'install' -and !$Archive) {
         if (!(Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf)) { throw '请提供汉化 2.2 原始压缩包。' }
-        $bundle = Get-Content -LiteralPath $embeddedHdIndex -Raw -Encoding UTF8 | ConvertFrom-Json
         $sourceHash = $bundle.games.($spec[0].script).original
     }
     $profile = $builtInProfiles | Where-Object { $_.script -eq $spec[0].script -and $_.original -eq $sourceHash } |
         Select-Object -First 1
     if (!$profile) { throw '缺少对应的直接安装配置。' }
+    if ($Operation -eq 'install' -and $profile.ui_port -and $location -match '[^\x00-\x7F]') {
+        throw '此汉化启动器需要全英文游戏路径。'
+    }
     $script = Join-Path $location $profile.script
     $lock = [IO.FileStream]::new(($script + '.fvp-jump.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
     try {

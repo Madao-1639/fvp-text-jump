@@ -1,4 +1,4 @@
-"""Install and restore the verified local HD 2.2 translation package."""
+"""Install and restore verified HD translation packages."""
 
 import argparse
 import hashlib
@@ -80,10 +80,25 @@ def write_record(state, record):
 
 def is_managed(name, profile):
     stem = profile["exe"]
+    path = PurePosixPath(name)
+    if profile.get("ui_port"):
+        from astral import valid_ui_asset
+
+        return valid_ui_asset(name)
+    if profile.get("local_sprites"):
+        from astral import SPRITES, valid_sprite_name
+
+        managed_files = (profile["script"], *launch_names(profile))
+        managed_dirs = ("graph", SPRITES)
+        if profile.get("loader_target"):
+            managed_files += (CACHE,)
+            managed_dirs += ("movei",)
+        return (name in managed_files or
+                (len(path.parts) == 2 and path.parts[0] in managed_dirs
+                 and valid_sprite_name(path.name)))
     candidates = {profile["script"], profile["launcher"], stem + ".exe", CACHE,
                   "." + stem + ".hcb", "." + re.sub(r"_HD$", "", stem, flags=re.I) + ".hcb",
                   "FVPLoaderGui.exe", "FVPKernel.dll", "README.zh-hd-2.2.txt"}
-    path = PurePosixPath(name)
     return (name in candidates or
             (len(path.parts) == 2 and path.parts[0] in ("font", "graph") and
              re.fullmatch(r"[\w.-]+", path.name) is not None))
@@ -133,7 +148,14 @@ def apply_record(operations):
 def restore(game, state, profile):
     record = json.loads(safe_path(state, "state.json").read_text("utf-8"))
     require(record["script"] == profile["script"], "The direct-install record is for another game.")
-    require(all(name in ("font", "graph") for name in record["created_dirs"]), "Invalid directory in the recovery record.")
+    directories = ("font", "graph")
+    if profile.get("local_sprites"):
+        directories = ("graph", "graph_bs")
+        if profile.get("loader_target"):
+            directories += ("movei",)
+    if profile.get("ui_port"):
+        directories = ("graph", "movei")
+    require(all(name in directories for name in record["created_dirs"]), "Invalid directory in the recovery record.")
     operations = plan_record(game, state, record, profile, "before")
     record["phase"] = "restoring"
     write_record(state, record)
@@ -192,15 +214,30 @@ def read_embedded_record(folder, script):
     return record
 
 
+def launch_names(profile):
+    if profile.get("loader_target"):
+        from astral import LOADER_DLL
+
+        return (profile["launcher"], profile["loader_target"], LOADER_DLL)
+    if profile.get("local_sprites"):
+        return (profile["launcher"],)
+    if profile.get("ui_port"):
+        from astral import UI_LAUNCH_FILES
+
+        return UI_LAUNCH_FILES
+    return (profile["launcher"], profile["exe"] + ".exe", "FVPKernel.dll", "FVPLoaderGui.exe")
+
+
 def prepare_embedded(temp, folder, profile):
     record = read_embedded_record(folder, profile["script"])
     names = record["files"]
-    launch = (profile["launcher"], profile["exe"] + ".exe", "FVPKernel.dll", "FVPLoaderGui.exe")
-    require(names.get(profile["script"]) == profile["patched"] and all(names.get(name) for name in launch),
+    require(names.get(profile["script"]) == profile["patched"] and all(names.get(name) for name in launch_names(profile)),
             "The bundled HCB or launch files do not match the verified patch.")
     files = {}
     for name, expected in names.items():
         require(is_managed(name, profile), f"Unexpected bundled file: {name}")
+        require(not name.startswith("graph_bs/"), "The bundle must use local sprites from the game.")
+        require(name != CACHE or not profile.get("loader_target"), "The loader configuration must be generated on install.")
         if expected is None:
             require(name == CACHE or (name.startswith(".") and name.endswith(".hcb")),
                     f"The bundle cannot remove this file: {name}")
@@ -235,12 +272,30 @@ def install(game, state, spec, profile, config, archive):
     require(native.is_file() and safe_path(game, profile["exe"] + ".exe").is_file()
             and (expected_native is None or digest(native) == expected_native),
             "The selected game does not match the verified HD base.")
-    with tempfile.TemporaryDirectory(prefix="fvp-hd-pack-") as unpacked:
+    local_sprites = profile.get("local_sprites")
+    loader_target = profile.get("loader_target")
+    astral_port = local_sprites or profile.get("ui_port")
+    if astral_port:
+        from astral import verify_native, extract_sprites, loader_config
+
+        require(archive is None, "Use the bundled AstralAir FHD manager for this translation.")
+        script_path = Path(profile["script"])
+        require(all(path.name.casefold() == script_path.name.casefold() for path in game.glob("*" + script_path.suffix)),
+                "Another translated script could be loaded by the Chinese executable; move it before installing.")
+        verify_native(native, profile)
+    config_bytes = loader_config(safe_path(game, loader_target)) if loader_target else None
+    with tempfile.TemporaryDirectory(prefix=".fvp-hd-pack-", dir=game if astral_port else None) as unpacked:
         temp = Path(unpacked).resolve()
         if archive is None:
             bundle = safe_path(PACKAGE, BUNDLE)
             files = prepare_embedded(temp, bundle, profile)
-            if expected_native is None:
+            if config_bytes is not None:
+                staged_config = safe_path(temp, CACHE)
+                staged_config.write_bytes(config_bytes)
+                files[CACHE] = staged_config
+            if local_sprites:
+                files.update(extract_sprites(game, temp, files[profile["script"]]))
+            elif expected_native is None and not astral_port:
                 source = safe_path(bundle, f"files/{profile['original']}/{profile['script']}")
                 verify_native_layout(native, source, profile)
         else:
@@ -250,15 +305,17 @@ def install(game, state, spec, profile, config, archive):
         with tempfile.TemporaryDirectory(prefix=".fvp-direct-stage-", dir=game) as journal_root:
             journal = safe_path(Path(journal_root).resolve(), "record")
             journal.mkdir()
-            launch_files = (profile["launcher"], profile["exe"] + ".exe", "FVPKernel.dll", "FVPLoaderGui.exe")
-            record = {"script": profile["script"], "phase": "installing", "files": {}, "created_dirs": []}
-            record["launch_files"] = {name: digest(files[name]) for name in launch_files}
+            record = {"script": profile["script"], "original": profile["original"], "phase": "installing",
+                      "files": {}, "created_dirs": []}
+            record["launch_files"] = {name: digest(files[name]) for name in launch_names(profile)}
             for name, source in files.items():
                 target = safe_path(game, name)
                 before = digest(target)
                 after = digest(source) if source is not None else None
                 if before == after and name != CACHE:
                     continue
+                require(not (local_sprites and name.startswith("graph_bs/") and before is not None),
+                        f"An existing sprite differs from the original archive and was preserved: {name}")
                 record["files"][name] = {"before": before, "after": after}
                 if source is not None and not target.parent.exists():
                     folder = target.parent.name
@@ -269,7 +326,10 @@ def install(game, state, spec, profile, config, archive):
                         continue
                     snapshot = safe_path(journal, f"{side}/{name}")
                     snapshot.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(origin, snapshot)
+                    if astral_port and side == "after":
+                        os.replace(origin, snapshot)
+                    else:
+                        shutil.copy2(origin, snapshot)
                     require(digest(snapshot) == expected, f"Backup or staging verification failed: {name}")
             write_record(journal, record)
             require(journal.parent.parent == game and state.parent == game, "Invalid installation directory.")
@@ -301,8 +361,10 @@ def main():
         variant = None
         if args.operation == "install" and args.archive is None:
             variant = read_embedded_record(safe_path(PACKAGE, BUNDLE), args.script)["original"]
-        spec, profile = patch_profile(config, args.script, variant)
         state = safe_path(game, STATE)
+        if args.operation == "restore":
+            variant = json.loads(safe_path(state, "state.json").read_text("utf-8")).get("original")
+        spec, profile = patch_profile(config, args.script, variant)
         if args.operation == "install":
             install(game, state, spec, profile, config, args.archive)
         else:
