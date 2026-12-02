@@ -1,13 +1,15 @@
 ﻿param(
-    [ValidateSet('Menu','Status','Install','Uninstall','Analyze')][string]$Action = 'Menu',
+    [ValidateSet('Menu','Status','Install','InstallDirect','Uninstall','Analyze','Launch')][string]$Action = 'Menu',
     [string]$GameDir,
-    [string]$PythonPath
+    [string]$PythonPath,
+    [string]$TranslationPack
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $builtInProfiles = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'profiles.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $autoProfiles = Join-Path $PSScriptRoot '识别记录'
+$directConfig = Join-Path $PSScriptRoot 'direct-hd.json'
 
 function Get-Profiles {
     $builtInProfiles
@@ -54,7 +56,7 @@ function Register-AutomaticProfile([string]$Directory) {
     $output = & $runtime.Exe @arguments 2>&1
     if ($LASTEXITCODE -ne 0) {
         $detail = ($output | ForEach-Object { $_.ToString() }) -join ' '
-        throw "未识别到可自动安装的 FVP HD 脚本。$detail"
+        throw "未识别到可自动安装的 FVP 脚本。$detail"
     }
     $ErrorActionPreference = 'Stop'
     $profile = ($output -join [Environment]::NewLine) | ConvertFrom-Json
@@ -78,6 +80,13 @@ function Get-Digest([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
 }
 
+function Read-DirectRecord([string]$Directory) {
+    $record = Join-Path $Directory '.fvp-jump-direct\state.json'
+    if (Test-Path -LiteralPath $record -PathType Leaf) {
+        Get-Content -LiteralPath $record -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+}
+
 function ConvertFrom-Hex([string]$Hex) {
     $bytes = New-Object byte[] ($Hex.Length / 2)
     for ($i = 0; $i -lt $bytes.Length; $i++) {
@@ -86,19 +95,23 @@ function ConvertFrom-Hex([string]$Hex) {
     return ,$bytes
 }
 
+function Read-LoaderTarget([string]$Config) {
+    $bytes = [IO.File]::ReadAllBytes($Config)
+    if ($bytes.Length -lt 20 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 16) -cne 'STmoeSTmoechu>_<') {
+        return
+    }
+    $length = [BitConverter]::ToUInt32($bytes, 16)
+    if ($length -gt [Math]::Floor(($bytes.Length - 20) / 2)) { return }
+    [Text.Encoding]::Unicode.GetString($bytes, 20, 2 * $length).TrimEnd([char]0)
+}
+
 function Resolve-LaunchDirectory([string]$Directory, $Profile) {
     # The legacy FVPLoader cache can point to the executable of a moved copy.
     $config = Join-Path $Directory 'FVPLOG.ini'
     if ($Profile.launcher -ne '_StartGameZH.bat' -or !(Test-Path -LiteralPath $config -PathType Leaf)) {
         return $Directory
     }
-    $bytes = [IO.File]::ReadAllBytes($config)
-    if ($bytes.Length -lt 20 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 16) -cne 'STmoeSTmoechu>_<') {
-        return $Directory
-    }
-    $length = [BitConverter]::ToUInt32($bytes, 16)
-    if ($length -gt [Math]::Floor(($bytes.Length - 20) / 2)) { return $Directory }
-    $exe = [Text.Encoding]::Unicode.GetString($bytes, 20, 2 * $length).TrimEnd([char]0)
+    $exe = Read-LoaderTarget $config
     if ($exe -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFileName($exe) -ne ($Profile.exe + '.exe')) {
         return $Directory
     }
@@ -114,9 +127,13 @@ function Get-Entries([string[]]$Directories) {
     $profiles = @(Get-Profiles)
     foreach ($directory in $Directories) {
         $location = (Resolve-Path -LiteralPath $directory).Path
+        $record = Read-DirectRecord $location
         foreach ($profile in $profiles) {
-            if (!(Test-Path -LiteralPath (Join-Path $location $profile.script) -PathType Leaf)) { continue }
-            $target = Resolve-LaunchDirectory $location $profile
+            if ($record -and $record.script -eq $profile.script) { $target = $location }
+            else {
+                if (!(Test-Path -LiteralPath (Join-Path $location $profile.script) -PathType Leaf)) { continue }
+                $target = Resolve-LaunchDirectory $location $profile
+            }
             $script = Join-Path $target $profile.script
             if (!$hashes.ContainsKey($script)) {
                 try { $hashes[$script] = Get-Digest $script }
@@ -138,10 +155,74 @@ function Get-Entries([string[]]$Directories) {
 }
 
 function Get-State($Entry, [string]$Hash) {
+    if (!$Hash) { return '脚本缺失' }
     if ($Hash -eq $Entry.Profile.patched) { return '已安装 · 64' }
     if ($Hash -eq $Entry.Profile.original) { return '可安装' }
     if (@($Entry.Profile.previous) -contains $Hash) { return '可更新 · 64' }
     return '版本不匹配'
+}
+
+function Start-PatchedGame($Entry) {
+    $profile = $Entry.Profile
+    $directory = $Entry.Directory
+    $lock = [IO.FileStream]::new(($Entry.Script + '.fvp-jump.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+    try {
+        $record = Read-DirectRecord $directory
+        if ($record -and $record.phase -ne 'installed') { throw '直接安装尚未完成。请先卸载恢复。' }
+        if ((Get-Digest $Entry.Script) -ne $profile.patched) {
+            throw '当前 HCB 未通过回跳补丁校验。请先安装或更新补丁。'
+        }
+        if (Get-Process -Name @($profile.process_names) -ErrorAction SilentlyContinue) {
+            throw '请先退出已运行的游戏和启动器。'
+        }
+        if ([IO.Path]::GetFileName($profile.launcher) -ne $profile.launcher) {
+            throw '无法确认汉化启动入口。'
+        }
+        $launcher = Join-Path $directory $profile.launcher
+        if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw '找不到原汉化启动入口。' }
+        if ($profile.launcher -ne '_StartGameZH.bat') {
+            if ([IO.Path]::GetExtension($launcher) -ne '.exe') { throw '无法确认汉化启动入口。' }
+            Start-Process -FilePath $launcher -WorkingDirectory $directory
+            return
+        }
+
+        if ($profile.exe -notmatch '^[\w.-]+$') { throw '无法确认 FVPLoader 的游戏程序。' }
+        $name = $profile.exe + '.exe'
+        $exe = Join-Path $directory $name
+        $loader = Join-Path $directory 'FVPLoaderGui.exe'
+        $kernel = Join-Path $directory 'FVPKernel.dll'
+        if ($record) {
+            foreach ($file in @($launcher, $exe, $loader, $kernel)) {
+                $expectedHash = $record.launch_files.([IO.Path]::GetFileName($file))
+                if ($expectedHash -notmatch '^[0-9a-f]{64}$' -or (Get-Digest $file) -ne $expectedHash) {
+                    throw '直接安装的汉化启动文件已变化，请检查安装。'
+                }
+            }
+        }
+        $commands = @(Get-Content -LiteralPath $launcher | ForEach-Object { $_.Trim() } |
+                      Where-Object { $_ -and $_ -notmatch '^@?echo\s+off$' })
+        $expected = '^(?:"FVPLoaderGui\.exe"|FVPLoaderGui\.exe)\s+(?:"{0}"|{0})$' -f [regex]::Escape($name)
+        if ($commands.Count -ne 1 -or $commands[0] -notmatch $expected -or
+            @($exe, $loader, $kernel | Where-Object { !(Test-Path -LiteralPath $_ -PathType Leaf) }).Count) {
+            throw '无法确认 _StartGameZH.bat 的启动目标。'
+        }
+        $overlays = @(@($profile.exe, ($profile.exe -replace '_HD$', '')) | Select-Object -Unique |
+                      ForEach-Object { Join-Path $directory ('.' + $_ + '.hcb') } |
+                      Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+        if ($overlays.Count -ne 1 -or $overlays[0] -ne $Entry.Script) {
+            throw '存在多个汉化 HCB，或无法确认 FVPLoader 会加载已校验的 HCB。'
+        }
+        $config = Join-Path $directory 'FVPLOG.ini'
+        if (Test-Path -LiteralPath $config) {
+            $cached = Read-LoaderTarget $config
+            if ($cached -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($cached) -ne [IO.Path]::GetFullPath($exe)) {
+                throw 'FVPLoader 的缓存未指向当前目录。请用原汉化入口重新定位游戏后重试。'
+            }
+        }
+        Start-Process -FilePath $loader -ArgumentList $name -WorkingDirectory $directory
+    } finally {
+        $lock.Dispose()
+    }
 }
 
 function Show-Entries($Entries) {
@@ -170,6 +251,45 @@ function Confirm-Slots($Entry, [int]$First) {
     }
 }
 
+function Invoke-DirectAction([string]$Operation, [string]$Directory, [string]$Archive) {
+    if (!(Test-Path -LiteralPath $directConfig -PathType Leaf)) { throw '请用统一管理器操作直接安装。' }
+    $location = (Resolve-Path -LiteralPath $Directory).Path
+    $config = Get-Content -LiteralPath $directConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+    $record = Read-DirectRecord $location
+    if ($Operation -eq 'restore') {
+        if (!$record) { throw '找不到直接安装的备份记录。' }
+        $spec = @($config.games | Where-Object { $_.script -eq $record.script })
+    } else {
+        if ($record) { throw '这个目录已直接安装。请先卸载再更换。' }
+        $spec = @($config.games | Where-Object {
+            $native = Join-Path $location $_.native
+            (Test-Path -LiteralPath $native -PathType Leaf) -and (Get-Digest $native) -eq $_.native_sha256
+        })
+    }
+    if ($spec.Count -ne 1) { throw '无法确认三部 HD 游戏之一的已知底版。' }
+    $profile = $builtInProfiles | Where-Object { $_.original -eq $spec[0].translation_sha256 } | Select-Object -First 1
+    if (!$profile) { throw '缺少对应的直接安装配置。' }
+    $script = Join-Path $location $profile.script
+    $lock = [IO.FileStream]::new(($script + '.fvp-jump.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+    try {
+        if (Get-Process -Name @($profile.process_names) -ErrorAction SilentlyContinue) { throw '请退出游戏和启动器。' }
+        if ($Operation -eq 'install' -and (!(Test-Path -LiteralPath $script -PathType Leaf) -or
+                                          (Get-Digest $script) -ne $profile.patched)) {
+            Confirm-Slots ([PSCustomObject]@{Directory=$location; Profile=$profile}) ([int]$profile.slots[0])
+        }
+        $runtime = Find-Python
+        $arguments = @($runtime.Args) + @((Join-Path $PSScriptRoot 'direct.py'), $Operation, $location, $profile.script)
+        if ($Operation -eq 'install') { $arguments += (Resolve-Path -LiteralPath $Archive).Path }
+        $ErrorActionPreference = 'Continue'
+        $output = & $runtime.Exe @arguments 2>&1
+        if ($LASTEXITCODE -ne 0) { throw ($output -join [Environment]::NewLine) }
+        if ($Operation -eq 'install') { Write-Host '直接安装完成。按 L 校验并启动。' }
+        else { Write-Host '直接安装已卸载，文件已恢复到安装前。' }
+    } finally {
+        $lock.Dispose()
+    }
+}
+
 function Write-PatchedScript([string]$Source, [string]$Destination, $Profile) {
     $bytes = [IO.File]::ReadAllBytes($Source)
     $extra = ConvertFrom-Hex $Profile.extra
@@ -188,6 +308,16 @@ function Write-PatchedScript([string]$Source, [string]$Destination, $Profile) {
 
 function Set-Patch($Entry, [string]$Operation) {
     $profile = $Entry.Profile
+    $record = Read-DirectRecord $Entry.Directory
+    if ($record) {
+        if ($Operation -eq 'Uninstall') {
+            Invoke-DirectAction 'restore' $Entry.Directory
+            return $true
+        }
+        if ($record.phase -ne 'installed') { throw '直接安装尚未完成。请先卸载恢复。' }
+        Write-Host "$($profile.title) · 已直接安装。更换模式前请先卸载。"
+        return $false
+    }
     $backup = $Entry.Script + '.fvp-jump.original'
     $legacy = Join-Path (Join-Path $Entry.Directory '文本跳转补丁') $profile.legacy_backup
     $lock = $null
@@ -195,6 +325,7 @@ function Set-Patch($Entry, [string]$Operation) {
     $backupStage = $null
     try {
         $lock = [IO.FileStream]::new(($Entry.Script + '.fvp-jump.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+        if (Read-DirectRecord $Entry.Directory) { throw '安装状态已变化。请重新选择操作。' }
         $hash = Get-Digest $Entry.Script
         $state = Get-State $Entry $hash
         if ($state -eq '版本不匹配') { throw '当前脚本的 SHA-256 与已验证版本不匹配。' }
@@ -207,8 +338,13 @@ function Set-Patch($Entry, [string]$Operation) {
             throw '请退出游戏和启动器后重试。'
         }
 
+        $variantBackup = $backup + '.' + $profile.original
+        if ((Test-Path -LiteralPath $variantBackup -PathType Leaf) -or
+            ((Test-Path -LiteralPath $backup -PathType Leaf) -and (Get-Digest $backup) -ne $profile.original)) {
+            $backup = $variantBackup
+        }
         $hasBackup = Test-Path -LiteralPath $backup -PathType Leaf
-        $hasLegacy = Test-Path -LiteralPath $legacy -PathType Leaf
+        $hasLegacy = (Test-Path -LiteralPath $legacy -PathType Leaf) -and (Get-Digest $legacy) -eq $profile.original
         $source = $Entry.Script
         if ($hasBackup) { $source = $backup }
         elseif ($hasLegacy) { $source = $legacy }
@@ -307,11 +443,28 @@ if ($Action -eq 'Analyze') {
     catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
 }
 
+if ($Action -eq 'InstallDirect') {
+    if (!$GameDir -or !$TranslationPack) { Write-Host '请指定游戏目录和汉化 2.2 原始压缩包。'; exit 1 }
+    try { Invoke-DirectAction 'install' $GameDir.Trim('"') $TranslationPack.Trim('"'); exit 0 }
+    catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
+}
+
 if ($Action -ne 'Menu') {
+    if ($Action -eq 'Launch' -and !$GameDir) { Write-Host '请指定要启动的游戏目录。'; exit 1 }
     $entries = if ($GameDir) { @(Get-Entries @($GameDir.Trim('"'))) } else { @(Find-Games) }
     $entries = @($entries)
     if (!$entries.Count) { Write-Host '这个目录没有已支持的 FVP 脚本。'; exit 1 }
     if ($Action -eq 'Status') { Show-Entries $entries; exit 0 }
+    if ($Action -eq 'Launch') {
+        try {
+            if ($entries.Count -ne 1) { throw '请在管理器中选择一个游戏启动。' }
+            if ($entries[0].Directory -ne (Resolve-Path -LiteralPath $GameDir.Trim('"')).Path) {
+                throw 'FVPLoader 的缓存指向另一份游戏。请选择实际的游戏目录。'
+            }
+            Start-PatchedGame $entries[0]
+            exit 0
+        } catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
+    }
     if (Invoke-Entries $entries $Action) { exit 0 } else { exit 1 }
 }
 
@@ -325,7 +478,8 @@ while ($true) {
     Write-Host "FVP 文本回跳补丁 $version · 64"
     Show-Entries $entries
     Write-Host ''
-    Write-Host 'A  安装或升级全部   I  安装或升级（可多选）   U  卸载（可多选）   D  添加或识别游戏   Q  退出'
+    Write-Host 'A  批量增量安装   I  增量安装   U  卸载   D  添加或识别游戏   L  校验并启动   Q  退出'
+    if (Test-Path -LiteralPath $directConfig -PathType Leaf) { Write-Host 'T  直接安装（导入三部 HD 游戏的汉化 2.2 原包）' }
     switch ((Read-Host '选择操作').Trim().ToUpperInvariant()) {
         'A' { if ($entries.Count) { $null = Invoke-Entries $entries 'Install' } }
         'D' {
@@ -346,6 +500,22 @@ while ($true) {
             } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
         }
         'Q' { exit 0 }
+        'T' {
+            $folder = (Read-Host '要直接安装的游戏目录').Trim('"')
+            $archive = (Read-Host '汉化 2.2 原始 .7z 压缩包路径').Trim('"')
+            if (!$folder -or !$archive) { continue }
+            try {
+                Invoke-DirectAction 'install' $folder $archive
+                $extraDirectories += (Resolve-Path -LiteralPath $folder).Path
+            } catch { Write-Host $_.Exception.Message -ForegroundColor Red }
+        }
+        'L' {
+            $selected = @(Select-Entries $entries)
+            if ($selected.Count -eq 1) {
+                try { Start-PatchedGame $selected[0] }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Red }
+            } elseif ($selected.Count -gt 1) { Write-Host '每次请选择一个游戏启动。' }
+        }
         { $_ -in 'I','U' } {
             $operation = if ($_ -eq 'I') { 'Install' } else { 'Uninstall' }
             $selected = @(Select-Entries $entries)

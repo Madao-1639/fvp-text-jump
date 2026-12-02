@@ -5,6 +5,7 @@ import struct
 from ring import emit_occupancy
 
 ORIGINAL = "946877dd0ed8fbf318ba5c73d20afd46b9dcdc200aa7e8edc610c437cc1c789b"
+CHINESE_V020 = "43f032bc6eb64aa85d105302690af516b8c2a514ee766d57f0215c755447fb1a"
 RING = 64
 BASE = 600
 # Unreferenced variables in this specific HCB. The first three are slot-local.
@@ -18,7 +19,8 @@ CAPTURE_DURING_SKIP, RESTORE_DURING_SKIP = 3, 4
 
 
 def build(src):
-    if hashlib.sha256(src).hexdigest() != ORIGINAL:
+    original_hash = hashlib.sha256(src).hexdigest()
+    if original_hash not in (ORIGINAL, CHINESE_V020):
         raise ValueError("Unsupported Sakura.hcb")
     end = struct.unpack_from("<I", src)[0]
     code = bytearray()
@@ -353,6 +355,6 @@ def build(src):
     edits.append((0, struct.pack("<I", end + len(code))))
     for offset, replacement in edits:
         result[offset:offset+len(replacement)] = replacement
-    return dict(original=ORIGINAL, patched=hashlib.sha256(result).hexdigest(),
+    return dict(original=original_hash, patched=hashlib.sha256(result).hexdigest(),
                 boundary=end, extra=code.hex(),
                 edits=[[pos, data.hex()] for pos, data in edits]), result

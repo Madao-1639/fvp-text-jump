@@ -1,0 +1,28 @@
+{
+  "version": "2.2",
+  "archive_size": 27119788,
+  "archive_sha256": "b6b86c4c48e56f1746804db1d2fad9cf5c7b6d86657c9e4b772f7f4ee22f3e52",
+  "games": [
+    {
+      "directory": "memo_hd",
+      "native": "Hoshimemo_HD.hcb",
+      "native_sha256": "e23b7958f897392e3535370956b7c9a722c562f0a6d65e91d589cfdd2b741802",
+      "script": ".Hoshimemo_HD.hcb",
+      "translation_sha256": "783317086fc3ffe5287f20939d56acbcf10586f96dc4d3e4d76ed40181c97c1a"
+    },
+    {
+      "directory": "memo_hd_eh",
+      "native": "HoshimemoEH_HD.hcb",
+      "native_sha256": "6d45ef890d99e72ae9af156d34f9e571eb3cf7d1db9ec01ca290c1533d867884",
+      "script": ".HoshimemoEH_HD.hcb",
+      "translation_sha256": "a83f9c38cb69613835b21a0e08393db7a3114f60be4961fd09dafb95d90f44aa"
+    },
+    {
+      "directory": "irosekai_hd_world",
+      "native": "iroseka.hcb",
+      "native_sha256": "8c362ff7178628bef90f0d7bf35a48be5ee22f9f762d4c76e86799f6f063c0ff",
+      "script": ".iroseka.hcb",
+      "translation_sha256": "baf7bee965c1bf88a2a4f1a595fa9b66300049a37a1c17835809d1f853869de5"
+    }
+  ]
+}

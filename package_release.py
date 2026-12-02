@@ -11,28 +11,30 @@ VERSION_FILE = ROOT / "VERSION"
 MANAGER = (
     "README.md", "CHANGELOG.md", "LICENSE", "VERSION", "auto.py", "build.py", "build_hd.py", "build_sakura.py",
     "ring.py", "hd-signatures.json", "manage.ps1", "profiles.json", "使用说明.txt",
-    "管理补丁.cmd", "package_release.py",
+    "管理补丁.cmd", "package_release.py", "docs/hcb-text-jump.md",
+    "direct.py", "direct-hd.json",
 )
 SLUGS = ("sakura-moyu", "hoshimemo-hd", "hoshimemo-eh-hd", "iroseka-hd",
          "white-eternity-fhd", "white-eternity-finale-fhd", "irohika-hd", "akaseka-hd")
 
 
 def command(action):
+    pause = 'if errorlevel 1 pause\r\n' if action == 'Launch' else 'pause\r\n'
     return (
         '@echo off\r\n'
         'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass '
         '-File "%~dp0manage.ps1" ' + action + ' -GameDir "%~dp0.."\r\n'
         'set "result=%errorlevel%"\r\n'
-        'pause\r\n'
-        'exit /b %result%\r\n'
+        + pause + 'exit /b %result%\r\n'
     ).encode("ascii")
 
 
-def standalone(profile, version):
+def standalone(profiles, version):
+    profile = profiles[0]
     instructions = f"""{profile['title']} 文本回跳补丁 {version}
 
 把整个补丁文件夹放到游戏目录下。关闭游戏，双击「安装.cmd」。
-照常用 {profile['launcher']} 启动游戏。
+双击「启动补丁.cmd」，确认 HCB 已打补丁后进入游戏。也可照常用 {profile['launcher']}。
 在历史记录中点击画面中线右侧的高亮行回跳，左侧保留语音重播。
 最多保留 64 个回跳点。读入旧存档后，从新读到的台词开始记录。
 
@@ -43,8 +45,9 @@ def standalone(profile, version):
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "VERSION": VERSION_FILE.read_bytes(),
         "manage.ps1": (ROOT / "manage.ps1").read_bytes(),
-        "profiles.json": (json.dumps([profile], indent=2, ensure_ascii=True) + "\n").encode("ascii"),
+        "profiles.json": (json.dumps(profiles, indent=2, ensure_ascii=True) + "\n").encode("ascii"),
         "安装.cmd": command("Install"),
+        "启动补丁.cmd": command("Launch"),
         "卸载.cmd": command("Uninstall"),
         "使用说明.txt": instructions.encode("utf-8-sig"),
     }
@@ -65,12 +68,15 @@ def main():
     version = VERSION_FILE.read_text(encoding="ascii").strip()
     args.output.mkdir(parents=True, exist_ok=True)
     profiles = json.loads((ROOT / "profiles.json").read_text("utf-8"))
-    if len(profiles) != len(SLUGS):
-        raise ValueError(f"Expected {len(SLUGS)} profiles.")
+    by_script = {}
+    for profile in profiles:
+        by_script.setdefault(profile["script"], []).append(profile)
+    if len(by_script) != len(SLUGS):
+        raise ValueError(f"Expected {len(SLUGS)} distinct game scripts.")
     write_archive(args.output, "fvp-text-jump-manager", version,
                   {name: (ROOT / name).read_bytes() for name in MANAGER})
-    for slug, profile in zip(SLUGS, profiles):
-        write_archive(args.output, "fvp-text-jump-" + slug, version, standalone(profile, version))
+    for slug, variants in zip(SLUGS, by_script.values()):
+        write_archive(args.output, "fvp-text-jump-" + slug, version, standalone(variants, version))
 
 
 if __name__ == "__main__":

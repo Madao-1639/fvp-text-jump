@@ -13,6 +13,7 @@ import build_hd
 
 HERE = Path(__file__).resolve().parent
 SIGNATURES = HERE / "hd-signatures.json"
+PROFILES = HERE / "profiles.json"
 OPERAND_SIZE = {1: 2, 2: 4, 3: 2, 6: 4, 7: 4, 10: 4, 11: 2, 12: 1, 13: 4,
                 15: 2, 16: 1, 17: 2, 18: 1, 21: 2, 22: 1, 23: 2, 24: 1}
 GLOBALS = {15, 17, 21, 23}
@@ -100,6 +101,38 @@ def shape(function):
                 value = -1 - targets_seen.setdefault(value, len(targets_seen))
         tokens.append((op, value))
     return hashlib.sha256(repr(tokens).encode("ascii")).hexdigest()
+
+
+def inline_layout(hcb):
+    """Allow same-size non-ASCII literals, keeping addresses, project names and metadata."""
+    normalized = bytearray(hcb.data)
+    for function in hcb.functions:
+        if any(op == 3 and arg == 109 for _, op, arg, _ in function):
+            continue
+        for pc, op, _, size in function:
+            if op != 14:
+                continue
+            literal = hcb.data[pc + 2:pc + size]
+            if literal.endswith(b"\0") and b"\0" not in literal[:-1] and not literal.isascii():
+                normalized[pc + 2:pc + size - 1] = b"\0" * (size - 3)
+    return hashlib.sha256(normalized).hexdigest()
+
+
+def recognize_inline(directory, profiles):
+    script = directory / profiles[0]["script"]
+    require(4 < script.stat().st_size <= 12_000_000, "The HCB size is outside the supported range.")
+    raw = script.read_bytes()
+    signature = inline_layout(Hcb(raw))
+    matches = [profile for profile in profiles if profile["inline_layout"] == signature]
+    require(len(matches) == 1, "The HCB differs beyond supported same-size text changes.")
+    profile, = matches
+    boundary = profile["boundary"]
+    patch = bytearray(raw[:boundary] + bytes.fromhex(profile["extra"]) + raw[boundary:])
+    for offset, data in profile["edits"]:
+        replacement = bytes.fromhex(data)
+        patch[offset:offset + len(replacement)] = replacement
+    return dict(profile, original=hashlib.sha256(raw).hexdigest(), patched=hashlib.sha256(patch).hexdigest(),
+                previous=[], automatic=True)
 
 
 def save_shapes(hcb):
@@ -212,6 +245,13 @@ def cursor_mid(directory):
 
 
 def recognize(directory):
+    profiles = json.loads(PROFILES.read_text("ascii"))
+    inline = [p for p in profiles if "inline_layout" in p
+              and (directory / p["launcher"]).is_file() and (directory / p["script"]).is_file()]
+    if inline and not (directory / "_StartGameZH.bat").is_file():
+        require(len({p["script"] for p in inline}) == 1, "Multiple candidate HCB scripts found.")
+        return recognize_inline(directory, inline)
+
     exe, original, overlay = game_paths(directory)
     require(0 < original.stat().st_size <= 12_000_000 and overlay.stat().st_size <= 16_000_000,
             "The HCB size is outside the supported range.")

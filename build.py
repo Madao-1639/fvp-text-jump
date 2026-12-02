@@ -9,6 +9,7 @@ sys.dont_write_bytecode = True
 
 import build_hd
 import build_sakura
+from auto import Hcb, inline_layout, verify_translation
 
 PACKAGE = Path(__file__).resolve().parent
 WORKSPACE = PACKAGE.parent
@@ -50,6 +51,8 @@ def original_script(directory, filename, legacy):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--workspace", type=Path, default=WORKSPACE)
+    parser.add_argument("--sakura-v020-hcb", type=Path, help="Rebuild the Sakura v0.2.0 variant from this HCB.")
+    parser.add_argument("--hd-translation-dir", type=Path, help="Rebuild direct-install variants from the extracted HD 2.2 archive.")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--fhd-only", action="store_true",
                         help="Rebuild the two AstralAir FHD profiles using the existing manifest.")
@@ -57,12 +60,15 @@ def main():
                            help="Rebuild only these HCB profiles using the existing manifest.")
     args = parser.parse_args()
     output = PACKAGE / "profiles.json"
+    existing = json.loads(output.read_text("ascii")) if output.is_file() else []
+    baseline = {game["script"]: game.get("sha", build_sakura.ORIGINAL) for game in GAMES}
+    variants = {p["original"]: p for p in existing if p["original"] != baseline[p["script"]]}
     selected = args.only
     if args.fhd_only:
         selected = [game["script"] for game in build_hd.FHD_GAMES]
     manifest = {}
     if selected:
-        manifest = {profile["script"]: profile for profile in json.loads(output.read_text("ascii"))}
+        manifest = {p["script"]: p for p in existing if p["original"] not in variants}
     for index, (game, title) in enumerate(zip(GAMES, TITLES)):
         script = game["script"]
         if selected and script not in selected:
@@ -73,7 +79,10 @@ def main():
         raw = original_script(directory, script, legacy)
         if index == 0:
             delta, _ = build_sakura.build(raw)
+            if delta["original"] != build_sakura.ORIGINAL:
+                raise ValueError("Use the original Sakura baseline here and pass v0.2.0 with --sakura-v020-hcb.")
             delta["slots"] = [600, 663]
+            delta["inline_layout"] = inline_layout(Hcb(raw))
         else:
             delta, _ = build_hd.build(raw, game)
         exe = game.get("exe", script.lstrip(".").removesuffix(".hcb"))
@@ -91,7 +100,37 @@ def main():
                      legacy_backup="Sakura.hcb.original" if index == 0 else "script.original",
                      legacy_last_slot=last_slot, previous=list(earlier))
         manifest[script] = delta
-    ordered = [manifest[game["script"]] for game in GAMES if game["script"] in manifest]
+    if args.sakura_v020_hcb:
+        raw = args.sakura_v020_hcb.read_bytes()
+        delta, _ = build_sakura.build(raw)
+        if delta["original"] != build_sakura.CHINESE_V020:
+            raise ValueError("Expected the Sakura v0.2.0 script.")
+        variant = dict(manifest[SAKURA["script"]], **delta)
+        variant.update(title="樱花萌放 · 汉化 v0.2.0", inline_layout=inline_layout(Hcb(raw)), previous=[])
+        variants[delta["original"]] = variant
+    if args.hd_translation_dir:
+        direct = json.loads((PACKAGE / "direct-hd.json").read_text("ascii"))
+        by_script = {source["script"]: source for source in direct["games"]}
+        for game in build_hd.GAMES:
+            source = by_script[game["script"]]
+            base = (args.workspace / game["folder"] / source["native"]).read_bytes()
+            raw = (args.hd_translation_dir / source["directory"] / source["script"]).read_bytes()
+            if (build_hd.digest(base) != source["native_sha256"]
+                    or build_hd.digest(raw) != source["translation_sha256"]):
+                raise ValueError("The base game or HD 2.2 source HCB does not match.")
+            padding = verify_translation(Hcb(base), raw)
+            if source["translation_sha256"] == game["sha"]:
+                continue
+            delta, _ = build_hd.build(raw, dict(game, sha=source["translation_sha256"], trailer_padding=padding))
+            variant = dict(manifest[game["script"]], **delta)
+            variant.update(title=variant["title"] + " · 汉化 2.2", previous=[])
+            variants[delta["original"]] = variant
+    ordered = []
+    for game in GAMES:
+        script = game["script"]
+        if script in manifest:
+            ordered.append(manifest[script])
+            ordered.extend(p for p in variants.values() if p["script"] == script)
     output.write_text(json.dumps(ordered, indent=2), encoding="ascii")
 
 
