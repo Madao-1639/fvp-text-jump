@@ -23,6 +23,18 @@
       "native_sha256": "8c362ff7178628bef90f0d7bf35a48be5ee22f9f762d4c76e86799f6f063c0ff",
       "script": ".iroseka.hcb",
       "translation_sha256": "baf7bee965c1bf88a2a4f1a595fa9b66300049a37a1c17835809d1f853869de5"
+    },
+    {
+      "directory": "irosekai_hd_hikari",
+      "native": "irohika.hcb",
+      "script": ".irohika.hcb",
+      "translation_sha256": "feb0793d045597c327db61a6bbf15b1315efb68b13f2ddbd405dbac264bff054"
+    },
+    {
+      "directory": "irosekai_hd_shinku",
+      "native": "akaseka.hcb",
+      "script": ".akaseka.hcb",
+      "translation_sha256": "bec63a5f0c67b1cb8cfeec4542f872b59ff64c36c91d0779399eeccc2257e3b0"
     }
   ]
 }

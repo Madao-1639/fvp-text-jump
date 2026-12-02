@@ -68,20 +68,25 @@ def write_archive(destination, name, version, files):
 
 def embedded_files(game_root, archive):
     config = json.loads((ROOT / "direct-hd.json").read_text("ascii"))
-    specs = {game["script"]: game for game in config["games"]}
+    local_folders = {game["script"]: game["folder"] for game in build_hd.GAMES}
     profiles = direct.load_profiles()
     files, index = {}, {}
     with tempfile.TemporaryDirectory(prefix="fvp-hd-bundle-") as folder:
         temp = Path(folder).resolve()
         unpacked = direct.unpack_archive(temp, config, archive)
-        for game in build_hd.GAMES:
-            spec = specs[game["script"]]
-            source = (game_root / game["folder"]).resolve(strict=True)
-            native = direct.safe_path(source, spec["native"])
-            direct.require(direct.digest(native) == spec["native_sha256"], f"Unexpected base script: {spec['native']}")
-            local = direct.safe_path(source, spec["script"])
+        for spec in config["games"]:
+            script = spec["script"]
+            source = None
+            if script in local_folders:
+                source = (game_root / local_folders[script]).resolve(strict=True)
+                native = direct.safe_path(source, spec["native"])
+                direct.require(direct.digest(native) == spec["native_sha256"], f"Unexpected base script: {spec['native']}")
+                local = direct.safe_path(source, script)
+            else:
+                local = unpacked / spec["directory"] / script
+                direct.require(direct.digest(local) == spec["translation_sha256"], f"Unexpected 2.2 script: {script}")
             current = direct.digest(local)
-            matches = [p for p in profiles if p["script"] == spec["script"]
+            matches = [p for p in profiles if p["script"] == script
                        and current in (p["original"], p["patched"])]
             direct.require(len(matches) == 1, f"The local translation is not uniquely verified: {local.name}")
             profile, = matches
@@ -91,14 +96,18 @@ def embedded_files(game_root, archive):
             else:
                 direct.merge_hcb(local, profile, merged)
 
+            if not spec.get("native_sha256"):
+                reference = local.read_bytes()
+                direct.require(build_hd.digest(reference) == profile["original"], f"Unexpected reference script: {script}")
+                files[f"{direct.BUNDLE}/files/{profile['original']}/{script}"] = reference
             install_files = direct.translation_files(unpacked, spec, profile, merged)
             fingerprints = {}
             for name, preset in install_files.items():
                 if preset is None:
                     fingerprints[name] = None
                     continue
-                expected = profile["patched"] if name == spec["script"] else direct.digest(preset)
-                if name not in (spec["script"], "README.zh-hd-2.2.txt"):
+                expected = profile["patched"] if name == script else direct.digest(preset)
+                if source is not None and name not in (script, "README.zh-hd-2.2.txt"):
                     local_asset = direct.safe_path(source, name)
                     if local_asset.exists():
                         preset = local_asset
@@ -109,7 +118,7 @@ def embedded_files(game_root, archive):
                 fingerprints[name] = expected
                 key = f"{direct.BUNDLE}/files/{expected}/{Path(name).name}"
                 files.setdefault(key, contents)
-            index[spec["script"]] = {"original": profile["original"], "files": fingerprints}
+            index[script] = {"original": profile["original"], "files": fingerprints}
     files[f"{direct.BUNDLE}/index.json"] = (json.dumps({"games": index}, indent=2) + "\n").encode("ascii")
     return files
 
@@ -117,7 +126,7 @@ def embedded_files(game_root, archive):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
-    parser.add_argument("--embedded-hd-root", type=Path, help="Build a local manager from the three installed HD games.")
+    parser.add_argument("--embedded-hd-root", type=Path, help="Build a local manager using the previously verified installed HD games.")
     parser.add_argument("--hd-translation-pack", type=Path, help="The verified 2.2 archive used to check companion files.")
     args = parser.parse_args()
     if bool(args.embedded_hd_root) != bool(args.hd_translation_pack):
@@ -127,7 +136,7 @@ def main():
     manager = {name: (ROOT / name).read_bytes() for name in MANAGER}
     if args.embedded_hd_root:
         manager.update(embedded_files(args.embedded_hd_root, args.hd_translation_pack))
-        write_archive(args.output, "fvp-text-jump-manager-local-hd", version, manager)
+        write_archive(args.output, "fvp-text-jump-manager-local-hd-5games", version, manager)
         return
     profiles = json.loads((ROOT / "profiles.json").read_text("utf-8"))
     by_script = {}

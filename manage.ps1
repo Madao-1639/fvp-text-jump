@@ -264,10 +264,11 @@ function Invoke-DirectAction([string]$Operation, [string]$Directory, [string]$Ar
         if ($record) { throw '这个目录已直接安装。请先卸载再更换。' }
         $spec = @($config.games | Where-Object {
             $native = Join-Path $location $_.native
-            (Test-Path -LiteralPath $native -PathType Leaf) -and (Get-Digest $native) -eq $_.native_sha256
+            (Test-Path -LiteralPath $native -PathType Leaf) -and
+                (!$_.native_sha256 -or (Get-Digest $native) -eq $_.native_sha256)
         })
     }
-    if ($spec.Count -ne 1) { throw '无法确认三部 HD 游戏之一的已知底版。' }
+    if ($spec.Count -ne 1) { throw '无法确认目标 HD 游戏或底版。请选择对应的游戏目录。' }
     $sourceHash = $spec[0].translation_sha256
     if ($Operation -eq 'install' -and !$Archive) {
         if (!(Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf)) { throw '请提供汉化 2.2 原始压缩包。' }
@@ -488,8 +489,8 @@ while ($true) {
     Write-Host ''
     Write-Host 'A  批量增量安装   I  增量安装   U  卸载   D  添加或识别游戏   L  校验并启动   Q  退出'
     if (Test-Path -LiteralPath $directConfig -PathType Leaf) {
-        if (Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf) { Write-Host 'T  直接安装（三部 HD 游戏内置汉化）' }
-        else { Write-Host 'T  直接安装（导入三部 HD 游戏的汉化 2.2 原包）' }
+        if (Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf) { Write-Host 'T  直接安装（使用内置 HD 汉化）' }
+        else { Write-Host 'T  直接安装（导入 HD 游戏的汉化 2.2 原包）' }
     }
     switch ((Read-Host '选择操作').Trim().ToUpperInvariant()) {
         'A' { if ($entries.Count) { $null = Invoke-Entries $entries 'Install' } }

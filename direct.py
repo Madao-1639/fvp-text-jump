@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -215,16 +216,37 @@ def prepare_embedded(temp, folder, profile):
     return files
 
 
+def verify_native_layout(native, source, profile):
+    from auto import Hcb, verify_translation
+
+    require(4 < native.stat().st_size <= 12_000_000, "The Japanese HCB size is outside the supported range.")
+    raw = source.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == profile["original"], "The reference translation failed verification.")
+    try:
+        verify_translation(Hcb(native.read_bytes()), raw)
+    except (ValueError, IndexError, struct.error) as exc:
+        raise ValueError(f"The Japanese HCB does not match the 2.2 translation layout. {exc}") from exc
+
+
 def install(game, state, spec, profile, config, archive):
     require(not state.exists(), "Direct install already has a recovery record. Use Uninstall before switching packages.")
-    require(digest(safe_path(game, spec["native"])) == spec["native_sha256"]
-            and safe_path(game, profile["exe"] + ".exe").is_file(), "The selected game does not match the verified HD base.")
+    native = safe_path(game, spec["native"])
+    expected_native = spec.get("native_sha256")
+    require(native.is_file() and safe_path(game, profile["exe"] + ".exe").is_file()
+            and (expected_native is None or digest(native) == expected_native),
+            "The selected game does not match the verified HD base.")
     with tempfile.TemporaryDirectory(prefix="fvp-hd-pack-") as unpacked:
         temp = Path(unpacked).resolve()
         if archive is None:
-            files = prepare_embedded(temp, safe_path(PACKAGE, BUNDLE), profile)
+            bundle = safe_path(PACKAGE, BUNDLE)
+            files = prepare_embedded(temp, bundle, profile)
+            if expected_native is None:
+                source = safe_path(bundle, f"files/{profile['original']}/{profile['script']}")
+                verify_native_layout(native, source, profile)
         else:
             files = prepare_sources(temp, spec, profile, config, archive)
+            if expected_native is None:
+                verify_native_layout(native, temp / "unpacked" / spec["directory"] / profile["script"], profile)
         with tempfile.TemporaryDirectory(prefix=".fvp-direct-stage-", dir=game) as journal_root:
             journal = safe_path(Path(journal_root).resolve(), "record")
             journal.mkdir()
