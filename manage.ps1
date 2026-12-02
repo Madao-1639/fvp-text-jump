@@ -10,6 +10,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $builtInProfiles = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'profiles.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $autoProfiles = Join-Path $PSScriptRoot '识别记录'
 $directConfig = Join-Path $PSScriptRoot 'direct-hd.json'
+$embeddedHdIndex = Join-Path $PSScriptRoot 'embedded-hd\index.json'
 
 function Get-Profiles {
     $builtInProfiles
@@ -267,7 +268,14 @@ function Invoke-DirectAction([string]$Operation, [string]$Directory, [string]$Ar
         })
     }
     if ($spec.Count -ne 1) { throw '无法确认三部 HD 游戏之一的已知底版。' }
-    $profile = $builtInProfiles | Where-Object { $_.original -eq $spec[0].translation_sha256 } | Select-Object -First 1
+    $sourceHash = $spec[0].translation_sha256
+    if ($Operation -eq 'install' -and !$Archive) {
+        if (!(Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf)) { throw '请提供汉化 2.2 原始压缩包。' }
+        $bundle = Get-Content -LiteralPath $embeddedHdIndex -Raw -Encoding UTF8 | ConvertFrom-Json
+        $sourceHash = $bundle.games.($spec[0].script).original
+    }
+    $profile = $builtInProfiles | Where-Object { $_.script -eq $spec[0].script -and $_.original -eq $sourceHash } |
+        Select-Object -First 1
     if (!$profile) { throw '缺少对应的直接安装配置。' }
     $script = Join-Path $location $profile.script
     $lock = [IO.FileStream]::new(($script + '.fvp-jump.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
@@ -279,7 +287,7 @@ function Invoke-DirectAction([string]$Operation, [string]$Directory, [string]$Ar
         }
         $runtime = Find-Python
         $arguments = @($runtime.Args) + @((Join-Path $PSScriptRoot 'direct.py'), $Operation, $location, $profile.script)
-        if ($Operation -eq 'install') { $arguments += (Resolve-Path -LiteralPath $Archive).Path }
+        if ($Operation -eq 'install' -and $Archive) { $arguments += (Resolve-Path -LiteralPath $Archive).Path }
         $ErrorActionPreference = 'Continue'
         $output = & $runtime.Exe @arguments 2>&1
         if ($LASTEXITCODE -ne 0) { throw ($output -join [Environment]::NewLine) }
@@ -444,7 +452,7 @@ if ($Action -eq 'Analyze') {
 }
 
 if ($Action -eq 'InstallDirect') {
-    if (!$GameDir -or !$TranslationPack) { Write-Host '请指定游戏目录和汉化 2.2 原始压缩包。'; exit 1 }
+    if (!$GameDir) { Write-Host '请指定游戏目录。'; exit 1 }
     try { Invoke-DirectAction 'install' $GameDir.Trim('"') $TranslationPack.Trim('"'); exit 0 }
     catch { Write-Host $_.Exception.Message -ForegroundColor Red; exit 1 }
 }
@@ -479,7 +487,10 @@ while ($true) {
     Show-Entries $entries
     Write-Host ''
     Write-Host 'A  批量增量安装   I  增量安装   U  卸载   D  添加或识别游戏   L  校验并启动   Q  退出'
-    if (Test-Path -LiteralPath $directConfig -PathType Leaf) { Write-Host 'T  直接安装（导入三部 HD 游戏的汉化 2.2 原包）' }
+    if (Test-Path -LiteralPath $directConfig -PathType Leaf) {
+        if (Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf) { Write-Host 'T  直接安装（三部 HD 游戏内置汉化）' }
+        else { Write-Host 'T  直接安装（导入三部 HD 游戏的汉化 2.2 原包）' }
+    }
     switch ((Read-Host '选择操作').Trim().ToUpperInvariant()) {
         'A' { if ($entries.Count) { $null = Invoke-Entries $entries 'Install' } }
         'D' {
@@ -502,8 +513,12 @@ while ($true) {
         'Q' { exit 0 }
         'T' {
             $folder = (Read-Host '要直接安装的游戏目录').Trim('"')
-            $archive = (Read-Host '汉化 2.2 原始 .7z 压缩包路径').Trim('"')
-            if (!$folder -or !$archive) { continue }
+            if (!$folder) { continue }
+            $archive = ''
+            if (!(Test-Path -LiteralPath $embeddedHdIndex -PathType Leaf)) {
+                $archive = (Read-Host '汉化 2.2 原始 .7z 压缩包路径').Trim('"')
+                if (!$archive) { continue }
+            }
             try {
                 Invoke-DirectAction 'install' $folder $archive
                 $extraDirectories += (Resolve-Path -LiteralPath $folder).Path

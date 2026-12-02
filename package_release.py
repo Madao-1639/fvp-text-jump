@@ -2,8 +2,13 @@
 
 import argparse
 import json
+import shutil
+import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import build_hd
+import direct
 
 
 ROOT = Path(__file__).resolve().parent
@@ -61,20 +66,76 @@ def write_archive(destination, name, version, files):
             archive.writestr(entry, data)
 
 
+def embedded_files(game_root, archive):
+    config = json.loads((ROOT / "direct-hd.json").read_text("ascii"))
+    specs = {game["script"]: game for game in config["games"]}
+    profiles = direct.load_profiles()
+    files, index = {}, {}
+    with tempfile.TemporaryDirectory(prefix="fvp-hd-bundle-") as folder:
+        temp = Path(folder).resolve()
+        unpacked = direct.unpack_archive(temp, config, archive)
+        for game in build_hd.GAMES:
+            spec = specs[game["script"]]
+            source = (game_root / game["folder"]).resolve(strict=True)
+            native = direct.safe_path(source, spec["native"])
+            direct.require(direct.digest(native) == spec["native_sha256"], f"Unexpected base script: {spec['native']}")
+            local = direct.safe_path(source, spec["script"])
+            current = direct.digest(local)
+            matches = [p for p in profiles if p["script"] == spec["script"]
+                       and current in (p["original"], p["patched"])]
+            direct.require(len(matches) == 1, f"The local translation is not uniquely verified: {local.name}")
+            profile, = matches
+            merged = temp / local.name
+            if current == profile["patched"]:
+                shutil.copyfile(local, merged)
+            else:
+                direct.merge_hcb(local, profile, merged)
+
+            install_files = direct.translation_files(unpacked, spec, profile, merged)
+            fingerprints = {}
+            for name, preset in install_files.items():
+                if preset is None:
+                    fingerprints[name] = None
+                    continue
+                expected = profile["patched"] if name == spec["script"] else direct.digest(preset)
+                if name not in (spec["script"], "README.zh-hd-2.2.txt"):
+                    local_asset = direct.safe_path(source, name)
+                    if local_asset.exists():
+                        preset = local_asset
+                    else:
+                        direct.require(name.startswith(("font/", "graph/")), f"Missing local launch file: {name}")
+                contents = preset.read_bytes()
+                direct.require(build_hd.digest(contents) == expected, f"Unexpected local file: {name}")
+                fingerprints[name] = expected
+                key = f"{direct.BUNDLE}/files/{expected}/{Path(name).name}"
+                files.setdefault(key, contents)
+            index[spec["script"]] = {"original": profile["original"], "files": fingerprints}
+    files[f"{direct.BUNDLE}/index.json"] = (json.dumps({"games": index}, indent=2) + "\n").encode("ascii")
+    return files
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--embedded-hd-root", type=Path, help="Build a local manager from the three installed HD games.")
+    parser.add_argument("--hd-translation-pack", type=Path, help="The verified 2.2 archive used to check companion files.")
     args = parser.parse_args()
+    if bool(args.embedded_hd_root) != bool(args.hd_translation_pack):
+        parser.error("--embedded-hd-root and --hd-translation-pack must be used together")
     version = VERSION_FILE.read_text(encoding="ascii").strip()
     args.output.mkdir(parents=True, exist_ok=True)
+    manager = {name: (ROOT / name).read_bytes() for name in MANAGER}
+    if args.embedded_hd_root:
+        manager.update(embedded_files(args.embedded_hd_root, args.hd_translation_pack))
+        write_archive(args.output, "fvp-text-jump-manager-local-hd", version, manager)
+        return
     profiles = json.loads((ROOT / "profiles.json").read_text("utf-8"))
     by_script = {}
     for profile in profiles:
         by_script.setdefault(profile["script"], []).append(profile)
     if len(by_script) != len(SLUGS):
         raise ValueError(f"Expected {len(SLUGS)} distinct game scripts.")
-    write_archive(args.output, "fvp-text-jump-manager", version,
-                  {name: (ROOT / name).read_bytes() for name in MANAGER})
+    write_archive(args.output, "fvp-text-jump-manager", version, manager)
     for slug, variants in zip(SLUGS, by_script.values()):
         write_archive(args.output, "fvp-text-jump-" + slug, version, standalone(variants, version))
 

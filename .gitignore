@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 dist/
+embedded-hd/
+fvp-text-jump-manager-local-hd-*.zip
 识别记录/
 *.hcb
 *.bin

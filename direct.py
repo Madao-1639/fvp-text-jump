@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 PACKAGE = Path(__file__).resolve().parent
 STATE = ".fvp-jump-direct"
 CACHE = "FVPLOG.ini"
+BUNDLE = "embedded-hd"
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -46,11 +47,12 @@ def load_profiles():
     return json.loads((PACKAGE / "profiles.json").read_text("ascii"))
 
 
-def patch_profile(config, script):
+def patch_profile(config, script, original=None):
     spec = next((game for game in config["games"] if game["script"] == script), None)
     require(spec is not None, "This game is not supported by direct install.")
-    profile = next(p for p in load_profiles() if p["script"] == script
-                   and p["original"] == spec["translation_sha256"])
+    source_hash = original if original is not None else spec["translation_sha256"]
+    profile = next((p for p in load_profiles() if p["script"] == script and p["original"] == source_hash), None)
+    require(profile is not None, "The translation is not a verified version of this game.")
     return spec, profile
 
 
@@ -147,7 +149,7 @@ def restore(game, state, profile):
         os.replace(state, recovered)
 
 
-def prepare_sources(temp, spec, profile, config, archive):
+def unpack_archive(temp, config, archive):
     require(archive.is_file() and archive.stat().st_size == config["archive_size"],
             "Select the original, verified HD Chinese translation 2.2 .7z archive.")
     snapshot = temp / "translation.7z"
@@ -157,9 +159,11 @@ def prepare_sources(temp, spec, profile, config, archive):
     unpacked.mkdir()
     tar = Path(os.environ["SystemRoot"]) / "System32/tar.exe"
     subprocess.run([str(tar), "-xf", str(snapshot), "-C", str(unpacked)], check=True)
+    return unpacked
+
+
+def translation_files(unpacked, spec, profile, merged):
     source = unpacked / spec["directory"]
-    merged = temp / profile["script"]
-    merge_hcb(source / profile["script"], profile, merged)
     files = {profile["script"]: merged, CACHE: None, "README.zh-hd-2.2.txt": unpacked / "README.txt"}
     for basename in (profile["launcher"], profile["exe"] + ".exe", "FVPKernel.dll", "FVPLoaderGui.exe"):
         files[basename] = source / basename
@@ -172,12 +176,55 @@ def prepare_sources(temp, spec, profile, config, archive):
     return files
 
 
+def prepare_sources(temp, spec, profile, config, archive):
+    unpacked = unpack_archive(temp, config, archive)
+    merged = temp / profile["script"]
+    merge_hcb(unpacked / spec["directory"] / profile["script"], profile, merged)
+    return translation_files(unpacked, spec, profile, merged)
+
+
+def read_embedded_record(folder, script):
+    index = safe_path(folder, "index.json")
+    require(index.is_file(), "Select the original HD Chinese translation 2.2 archive or use the bundled manager.")
+    record = json.loads(index.read_text("utf-8"))["games"].get(script)
+    require(record is not None, "This game is missing from the bundled translations.")
+    return record
+
+
+def prepare_embedded(temp, folder, profile):
+    record = read_embedded_record(folder, profile["script"])
+    names = record["files"]
+    launch = (profile["launcher"], profile["exe"] + ".exe", "FVPKernel.dll", "FVPLoaderGui.exe")
+    require(names.get(profile["script"]) == profile["patched"] and all(names.get(name) for name in launch),
+            "The bundled HCB or launch files do not match the verified patch.")
+    files = {}
+    for name, expected in names.items():
+        require(is_managed(name, profile), f"Unexpected bundled file: {name}")
+        if expected is None:
+            require(name == CACHE or (name.startswith(".") and name.endswith(".hcb")),
+                    f"The bundle cannot remove this file: {name}")
+            files[name] = None
+            continue
+        require(isinstance(expected, str) and HASH.fullmatch(expected), f"Invalid bundled hash: {name}")
+        source = safe_path(folder, f"files/{expected}/{PurePosixPath(name).name}")
+        target = safe_path(temp, name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        require(digest(target) == expected, f"The bundled file failed verification: {name}")
+        files[name] = target
+    return files
+
+
 def install(game, state, spec, profile, config, archive):
     require(not state.exists(), "Direct install already has a recovery record. Use Uninstall before switching packages.")
     require(digest(safe_path(game, spec["native"])) == spec["native_sha256"]
             and safe_path(game, profile["exe"] + ".exe").is_file(), "The selected game does not match the verified HD base.")
     with tempfile.TemporaryDirectory(prefix="fvp-hd-pack-") as unpacked:
-        files = prepare_sources(Path(unpacked).resolve(), spec, profile, config, archive)
+        temp = Path(unpacked).resolve()
+        if archive is None:
+            files = prepare_embedded(temp, safe_path(PACKAGE, BUNDLE), profile)
+        else:
+            files = prepare_sources(temp, spec, profile, config, archive)
         with tempfile.TemporaryDirectory(prefix=".fvp-direct-stage-", dir=game) as journal_root:
             journal = safe_path(Path(journal_root).resolve(), "record")
             journal.mkdir()
@@ -229,10 +276,12 @@ def main():
         game = args.directory.resolve(strict=True)
         require(game.is_dir(), "Select an existing game directory.")
         config = json.loads((PACKAGE / "direct-hd.json").read_text("ascii"))
-        spec, profile = patch_profile(config, args.script)
+        variant = None
+        if args.operation == "install" and args.archive is None:
+            variant = read_embedded_record(safe_path(PACKAGE, BUNDLE), args.script)["original"]
+        spec, profile = patch_profile(config, args.script, variant)
         state = safe_path(game, STATE)
         if args.operation == "install":
-            require(args.archive is not None, "Select the original HD Chinese translation 2.2 archive.")
             install(game, state, spec, profile, config, args.archive)
         else:
             restore(game, state, profile)

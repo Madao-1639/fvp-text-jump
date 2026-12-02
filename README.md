@@ -32,6 +32,8 @@
 
 直接安装和卸载需要 Python 3.9 或更新版本，解压使用 Windows 的 `tar.exe`。字体文件在游戏的 `font` 目录，字体安装和游戏内选择请按随附的汉化说明操作。启动用 **L**。按 **U** 恢复安装前的文件，原先不存在的汉化文件会移除。安装过程中断也可用 **U** 恢复。请保留游戏目录下的 `.fvp-jump-direct` 备份记录。
 
+从自己安装好的三部游戏构建本地内置版时，给 `package_release.py` 传入 `--embedded-hd-root <游戏的上一级目录>` 和 `--hd-translation-pack <2.2 汉化原包>`。构建时核对配套文件，并以本机的兼容汉化 HCB 作为底稿。生成的 `manager-local-hd` 版按 **T** 只需输入目标游戏目录，安装时直接使用包内预合成的 HCB。
+
 樱花萌放用 `SakuraChs.exe` 启动，五部 HD 游戏用各自的 `_StartGameZH.bat`。星辰恋曲的白色永恒 FHD 本体用 `WhiteEternityCHS.exe`，Finale 用 `WhiteEternityFD_CHS.exe`。在游戏历史记录里点击画面中线右侧的高亮行回跳，左侧仍可重播语音。
 
 旧存档可继续读取。从 1.01 以前的补丁升级《星空的记忆 HD》《星空的记忆 Eternal Heart HD》或《五彩斑斓的世界 HD》时，回跳点从接下来读到的台词开始重建。第 65 个点会覆盖最早的点。回跳专用槽为 `s600.bin` 至 `s663.bin`。若这些槽已有非本补丁的存档，安装器会提示。
