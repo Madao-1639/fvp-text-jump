@@ -1,7 +1,15 @@
-"""Build the local Chinese FVP history patches. Run without arguments."""
+"""Build the local Chinese FVP history patches. Run without arguments.
+
+The history trigger is "click the portrait/megaphone icon to replay the voice,
+click elsewhere in the row to jump back". ``trigger.py`` derives the icon
+primitives, the row count and the per-frame detection point from the script, so
+the same rebuild applies to every game in the family.
+"""
 
 import hashlib
 import struct
+
+import trigger
 from ring import emit_occupancy
 
 BASE = 600
@@ -472,6 +480,10 @@ def build(src, game):
         jump(late_resume + len(late_input))
         hook(late_resume, late_input.hex(), "resume_late")
 
+    # Cursor split: "left of the mid-line replays the voice, right of it jumps".
+    # Kept as the fallback trigger; ``trigger.rewrite`` swaps this preamble for
+    # the icon test at the end of the build, and what it looks for is exactly
+    # ``syscall InputGetCursX ; push_return ; push_i16 <mid> ; le ; jz``.
     label("activate")
     syscall(29)  # InputGetCursX in the game's logical coordinates
     emit(20)
@@ -619,6 +631,31 @@ def build(src, game):
     # Scripts with a translation trailer keep its absolute jumps intact.
     # The inline FHD translations can extend the code before the native footer.
     extra = bytes(trailer_padding) + code
+
+    # Swap the cursor-position trigger for the icon trigger. The detection
+    # block addresses the icon primitives, the row count and the per-frame
+    # point found in this script, so nothing here is game specific.
+    #
+    # ``icon_trigger=False`` in a profile keeps the upstream cursor split for
+    # scripts whose history screen does not expose the row icons (the build
+    # still works, the trigger just stays positional).
+    if game.get("icon_trigger", True):
+        claimed = set(range(game["local"], game["local"] + 5))
+        claimed |= {game["history"], game["settled"]}
+        claimed |= {generation, *marks, pause_request}
+        layout = trigger.derive(src, game["close_history"], activate,
+                                exclude=claimed)
+        problems = trigger.check(src, layout)
+        if problems:
+            raise ValueError("; ".join(problems))
+        extra, trigger_edits, _detect = trigger.rewrite(
+            extra, boundary, layout, [(pos, value.hex()) for pos, value in edits])
+        edits = [(pos, value if isinstance(value, bytes) else bytes.fromhex(value))
+                 for pos, value in trigger_edits]
+        icon_trigger = True
+    else:
+        icon_trigger = False
+
     patched = bytearray(src[:boundary] + extra + src[boundary:])
     if single_snapshot:
         edits.append((0, struct.pack("<I", boundary + len(extra))))
@@ -627,7 +664,8 @@ def build(src, game):
     delta = dict(script=game["script"], project=game["project"],
                  original=digest(src), patched=digest(patched),
                  size=len(src), extra=extra.hex(), slots=[BASE, BASE + ring - 1],
-                 edits=[[pos, value.hex()] for pos, value in edits])
+                 edits=[[pos, value.hex()] for pos, value in edits],
+                 icon_trigger=icon_trigger)
     if "exe" in game:
         delta["exe"] = game["exe"]
     if single_snapshot:

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT / "VERSION"
 MANAGER = (
     "README.md", "CHANGELOG.md", "LICENSE", "VERSION", "auto.py", "build.py", "build_hd.py", "build_sakura.py",
-    "ring.py", "hd-signatures.json", "manage.ps1", "profiles.json", "使用说明.txt",
+    "ring.py", "trigger.py", "hd-signatures.json", "manage.ps1", "profiles.json", "使用说明.txt",
     "管理补丁.cmd", "package_release.py", "docs/hcb-text-jump.md",
     "direct.py", "direct-hd.json", "astral.py",
 )

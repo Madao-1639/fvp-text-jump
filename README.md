@@ -43,7 +43,7 @@
 
 使用 `--astral-ui-pack <UI 与视频补全版 ZIP>` 构建另一种本篇内置版，包含 X'moe 汉化组、jyxjyx1234／ALyCE 移植及 KanadeKuro 补全的 `WhiteEternity.bch`、界面、视频、字体和启动文件。该版本使用 `WhiteEternityCHS.exe` 启动，游戏路径需要使用 ASCII 字符。两种本篇内置版各使用独立的管理器压缩包。 [UI 与视频补全版](https://www.moyu.moe/resource/6109)
 
-樱花萌放用 `SakuraChs.exe` 启动，五部 HD 游戏用各自的 `_StartGameZH.bat`。星辰恋曲的白色永恒 FHD 本体用 `WhiteEternityCHS.exe`，Finale 用 `WhiteEternityFD_CHS.exe`。在游戏历史记录里点击画面中线右侧的高亮行回跳，左侧仍可重播语音。
+樱花萌放用 `SakuraChs.exe` 启动，五部 HD 游戏用各自的 `_StartGameZH.bat`。星辰恋曲的白色永恒 FHD 本体用 `WhiteEternityCHS.exe`，Finale 用 `WhiteEternityFD_CHS.exe`。在游戏历史记录里点击台词行回跳，点在行首的角色头像或扩音器图标上则重播语音。
 
 旧存档可继续读取。从 1.01 以前的补丁升级《星空的记忆 HD》《星空的记忆 Eternal Heart HD》或《五彩斑斓的世界 HD》时，回跳点从接下来读到的台词开始重建。第 65 个点会覆盖最早的点。回跳专用槽为 `s600.bin` 至 `s663.bin`。若这些槽已有非本补丁的存档，安装器会提示。
 
