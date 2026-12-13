@@ -69,15 +69,17 @@ def exclusive_session():
 
 def launch(mode, pipe=None):
     (STATE / mode).mkdir(exist_ok=True)
-    config = GAME / "FVPLOG.ini"
-    # Pin both the argument and the cache to the exact workspace executable.
-    encoded = str(ENGINE).encode("utf-16-le")
-    config.write_bytes(b"STmoeSTmoechu>_<" + (len(encoded) // 2).to_bytes(4, "little") + encoded + b"\0\0\0")
     env = os.environ.copy()
     env["FVP_BENCH_ROOT"] = str(GAME)
     env.pop("FVP_BENCH_PIPE", None)
     if pipe:
         env["FVP_BENCH_PIPE"] = pipe
+    if LOADER.name.endswith('CHS.exe'):
+        return subprocess.Popen([str(LOADER)], cwd=GAME, env=env)
+    config = GAME / "FVPLOG.ini"
+    # Pin both the argument and the cache to the exact workspace executable.
+    encoded = str(ENGINE).encode("utf-16-le")
+    config.write_bytes(b"STmoeSTmoechu>_<" + (len(encoded) // 2).to_bytes(4, "little") + encoded + b"\0\0\0")
     return subprocess.Popen([str(LOADER), str(ENGINE)], executable=str(LOADER), cwd=GAME, env=env)
 
 

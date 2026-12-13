@@ -35,7 +35,7 @@ def install(source):
         test.state.mkdir(parents=True)
         for name, src in scripts.items():
             shutil.copyfile(src, test.game / name)
-        for name in ("FVPKernel.dll", "FVPLoaderGui.exe"):
+        for name in profile.components:
             shutil.copyfile(source / name, test.game / name)
         shutil.copyfile(source / profile.executable, test.state / Path(profile.executable).with_suffix(".original"))
         exe, _ = baseline(test)
@@ -46,7 +46,7 @@ def install(source):
         for src in source.iterdir():
             if src.is_file() and src.suffix.lower() in {".bin", ".ani"}:
                 shutil.copyfile(src, test.game / src.name)
-        for name in ("font", "graph", "movie"):
+        for name in ("font", "graph", "movie", "movei", "meffect"):
             if (source / name).is_dir():
                 shutil.copytree(source / name, test.game / name)
         (test.game / "save").mkdir()

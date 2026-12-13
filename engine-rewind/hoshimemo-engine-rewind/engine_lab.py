@@ -38,6 +38,20 @@ class Profile:
     executable: str
     executable_hash: str
     scripts: dict[str, str]
+    loader: str = "FVPLoaderGui.exe"
+    chs_files: dict[str, str] | None = None
+
+    @property
+    def components(self):
+        if self.chs_files:
+            return {
+                self.loader: "af7a5a26cda79c88c2517172d38900384be37b5813d2d0e317fe4293c6db8d01",
+                "LoaderDll.dll": "82fae0f44f4ca0c9c37907df74cef2415eeb5fae1cf8d4f36f34ffcaf7e3cc0c",
+                "LocaleEmulator.dll": "c79c175fdad174aa46a72197d148316299a56f950aaab1b84930d09ee1084a88",
+                "FONTCHANGER.dll": "b8d57d848aa152cc6e3ca2c9bb1b527945bccec556e6d48eed598f7e9fa8a308",
+                **self.chs_files,
+            }
+        return {n: launch_lab.PINNED_FILES[n] for n in ("FVPKernel.dll", "FVPLoaderGui.exe")}
 
     @property
     def game(self):
@@ -77,6 +91,20 @@ PROFILES = {
         ".akaseka.hcb": "bec63a5f0c67b1cb8cfeec4542f872b59ff64c36c91d0779399eeccc2257e3b0",
         "akaseka.hcb": "415155714c5b7d42cbf1713ed56bdd06d3e7627e97e6136b081001ca5951104d",
     }),
+    "astralair-fhd": Profile(LAB / "variants" / "astralair-fhd", "WhiteEternity_FHD.exe",
+        "844aa56f149d0459a9862060f9b810b45ab64600c21e6dc09b261f7bfbb3fcc5", {
+        "WhiteEternity.hcb": "2dab16d72ad628560c613919901187358a0633d362e123aa31c6fe8e84483a0a",
+    }, "WhiteEternityCHS.exe", {
+        "hook.ini": "94fe622f22eb47ce49fbb27c5781b484849d31cf20c6c082986df1cfb4ec20b3",
+        "snow.ttf": "c15ff5fb1b7b56f0c5072bd8fdf0239a194a18fdd889554631e1c6ad1efb4d49",
+    }),
+    "astralair-finale-fhd": Profile(LAB / "variants" / "astralair-finale-fhd", "AstralAir_FHD_Finale.exe",
+        "f98ca060cbe6d410ac95b81b60406517741f402e2c8ac89803d9293a25bf52c5", {
+        "AstralAirFinale.hcb": "f41dc76a0b189eaf546d25c67ad0ab7681e6c0ff97716d718cea08d356445d2c",
+    }, "WhiteEternityFD_CHS.exe", {
+        "hook.ini": "90189209f48c61e21ea4a270c0bff2c7cf0464c71a8d0daa474bf455b9f6cb35",
+        "snow_fd.ttf": "824f75ca4ba6f0ae5fada9f76cba02df85265c963e9ec6ac960c2d2275b2f372",
+    }),
 }
 
 
@@ -96,10 +124,7 @@ def baseline(profile):
     for name, expected in profile.scripts.items():
         if not accepts_script(game / name, name, expected):
             raise ValueError(f"Incompatible history script layout: {name}")
-    expected_files = {}
-    for name in ("FVPKernel.dll", "FVPLoaderGui.exe"):
-        expected_files[name] = launch_lab.PINNED_FILES[name]
-    for name, expected in expected_files.items():
+    for name, expected in profile.components.items():
         if digest(game / name) != expected:
             raise ValueError(f"Unexpected laboratory asset: {name}")
     original = profile.state / Path(profile.executable).with_suffix(".original")
@@ -229,7 +254,7 @@ def main():
         return
 
     launch_lab.ENGINE = profile.engine
-    launch_lab.LOADER = profile.game / "FVPLoaderGui.exe"
+    launch_lab.LOADER = profile.game / profile.loader
     launch_lab.GAME = profile.game
     launch_lab.STATE = profile.state
     with launch_lab.exclusive_session():

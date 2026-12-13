@@ -59,6 +59,10 @@ static unsigned rewind_slot(const char *path, char *root) {
         if (base[i] < '0' || base[i] > '9') return 0;
     }
     unsigned slot = (base[1] - '0') * 100 + (base[2] - '0') * 10 + base[3] - '0';
+#ifdef FVP_RW_MEMORY
+    // Only a prepared rewind read owns 820. FHD uses this range for native saves.
+    if (slot != FVP_RW_NATIVE_FIRST || !memory_size(0)) return 0;
+#endif
     if (slot < FVP_RW_NATIVE_FIRST || slot >= FVP_RW_NATIVE_FIRST + FVP_RW_SLOTS) return 0;
     return slot - FVP_RW_NATIVE_FIRST + FVP_RW_STORE_FIRST;
 }

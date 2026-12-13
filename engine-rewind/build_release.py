@@ -25,6 +25,10 @@ def build(zig, runtime, output):
             for path in sorted(runtime.rglob("*")):
                 if path.is_file():
                     package.write(path, "hoshimemo-rewind/runtime/" + path.relative_to(runtime).as_posix())
+            entry = temp / "chs-entry.exe"
+            subprocess.run([str(zig), "cc", "-target", "x86-windows-gnu", "-O2", "-Wl,--subsystem,windows",
+                            str(ROOT / "chs_entry.c"), "-o", str(entry), "-luser32"], check=True)
+            package.write(entry, "payload/chs-entry.exe")
             for key, profile in PROFILES.items():
                 exports = ROOT / "exports" / (key + ".def")
                 dll = temp / (key + ".dll")

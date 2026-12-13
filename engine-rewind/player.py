@@ -61,8 +61,12 @@ def lock(game):
         yield
 
 
+def original_chs(p):
+    return "FVP-Original-" + p.loader
+
+
 def managed(game, p):
-    return (p.executable, DLL, BAT)
+    return (p.executable, DLL, BAT) + ((p.loader, original_chs(p)) if p.chs_files else ())
 
 
 def install(game):
@@ -82,11 +86,16 @@ def install(game):
         for name,expected in p.scripts.items():
             if not engine.accepts_script(game/name,name,expected):
                 raise ValueError("历史窗口脚本布局不匹配：" + name)
-        for name in ("FVPKernel.dll","FVPLoaderGui.exe"):
-            if engine.digest(game/name) != engine.launch_lab.PINNED_FILES[name]:
+        for name, expected in p.components.items():
+            if engine.digest(game/name) != expected:
                 raise ValueError("汉化启动组件版本不匹配：" + name)
         exe,_ = engine.edition_imports((game/p.executable).read_bytes(),engine.MEMORY_SWAPS,engine.MEMORY_STDCALL)
         patch = {p.executable:exe, DLL:(APP/"payload"/key/DLL).read_bytes(), BAT:ENTRY}
+        if p.chs_files:
+            if (game/original_chs(p)).exists():
+                raise ValueError("已有同名启动器，请检查：" + original_chs(p))
+            patch[original_chs(p)] = (game/p.loader).read_bytes()
+            patch[p.loader] = (APP/"payload"/"chs-entry.exe").read_bytes()
         old = {}
         with tempfile.TemporaryDirectory(dir=game) as temp:
             staging = Path(temp) / STATE
@@ -154,9 +163,15 @@ def launch(game):
         hashes=json.loads(record.read_text())["patched"]
         for n in managed(game,p):
             if engine.digest(game/n)!=hashes[n]: raise ValueError("已安装文件变化：" + n)
+        if p.chs_files:
+            for name, expected in {**p.components, **p.scripts}.items():
+                if name == p.loader:
+                    name = original_chs(p)
+                if engine.digest(game/name) != expected:
+                    raise ValueError("CHS file changed: " + name)
         engine.launch_lab.GAME=game
         engine.launch_lab.ENGINE=game/p.executable
-        engine.launch_lab.LOADER=game/"FVPLoaderGui.exe"
+        engine.launch_lab.LOADER=game/(original_chs(p) if p.chs_files else p.loader)
         print("游戏运行期间请保留此窗口，退出游戏后可关闭。",flush=True)
         engine.serve_memory()
 

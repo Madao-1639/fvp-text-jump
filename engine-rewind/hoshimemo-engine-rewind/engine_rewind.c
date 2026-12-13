@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "snapshot_memory.h"
+#include "chs_labels.h"
 
 #ifndef FVP_RW_ENGINE_EXE
 #define FVP_RW_ENGINE_EXE "Hoshimemo_HD.exe"
@@ -66,6 +67,18 @@ static BOOL trace;
 static unsigned history_tags[100], clicked_tag;
 static unsigned first_row_pc, activate_pc;
 static int display_global, age_global;
+static const ChsPair *label_map;
+static unsigned label_count;
+
+static wchar_t label_character(wchar_t c) {
+    unsigned lo = 0, hi = label_count;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        if (label_map[mid].src < c) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < label_count && label_map[lo].src == c ? label_map[lo].dst : c;
+}
 
 static void log_event(const char *event, unsigned sequence, unsigned value) {
     FILE *log = fopen(".rwbench\\engine.log", "a");
@@ -101,14 +114,14 @@ static BOOL point_available(unsigned index) {
 static void wide_label(wchar_t *out, const char *text) {
     if (!text || !*text) return;
     wchar_t converted[1024];
-    int count = MultiByteToWideChar(936, 0, text, -1, converted, 1024);
+    int count = MultiByteToWideChar(label_map ? 932 : 936, 0, text, -1, converted, 1024);
     if (!count) {
         wcscpy(out, L"\uFF08\u53F0\u8BCD\u9884\u89C8\u4E0D\u53EF\u7528\uFF09");
         return;
     }
     unsigned length = 0;
     for (int i = 0; i < count - 1 && length < LABEL_SIZE - 1; ++i) {
-        wchar_t c = converted[i];
+        wchar_t c = label_character(converted[i]);
         if (c == L'&') c = L'\uFF06';
         if (c < L' ') c = L' ';
         out[length++] = c;
@@ -381,6 +394,12 @@ static BOOL install_hooks(void) {
         first_row_pc = 0x7976a; activate_pc = 0x79a83; display_global = 1041; age_global = 1038;
     } else if (!_stricmp(FVP_RW_ENGINE_EXE, "akaseka_HD.exe")) {
         first_row_pc = 0x79fb8; activate_pc = 0x7a2d1; display_global = 1070; age_global = 1067;
+    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "WhiteEternity_FHD.exe")) {
+        label_map = chs_main; label_count = ARRAYSIZE(chs_main);
+        first_row_pc = 0x9f6c8; activate_pc = 0x9f9e1; display_global = 0x4de; age_global = 0x4db;
+    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "AstralAir_FHD_Finale.exe")) {
+        label_map = chs_finale; label_count = ARRAYSIZE(chs_finale);
+        first_row_pc = 0xbd8bf; activate_pc = 0xbdbd8; display_global = 0x522; age_global = 0x51f;
     } else return FALSE;
     const Patch patches[] = {
         {0x3fd7f, 0x437750, history_input, FUNCTION_POINTER},

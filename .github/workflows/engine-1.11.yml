@@ -1,8 +1,8 @@
-name: Publish engine rewind 1.10
+name: Publish engine rewind 1.11
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/engine-1.10.yml', 'engine-rewind/player.py', 'engine-rewind/build_player.py']
+    paths: ['VERSION']
   workflow_dispatch:
 permissions:
   contents: write
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build five adapters and portable package
+      - name: Build seven adapters and portable package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -25,14 +25,14 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
           Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip -OutFile $archive
           Expand-Archive $archive $runtime
-          python engine-rewind/build_release.py $zig $runtime fvp-engine-rewind-1.10.zip
+          python engine-rewind/build_release.py $zig $runtime fvp-engine-rewind-1.11.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Expand-Archive fvp-engine-rewind-1.10.zip "$env:RUNNER_TEMP/rewind-test"
+          Expand-Archive fvp-engine-rewind-1.11.zip "$env:RUNNER_TEMP/rewind-test"
           & "$env:RUNNER_TEMP/rewind-test/hoshimemo-rewind/runtime/python.exe" "$env:RUNNER_TEMP/rewind-test/hoshimemo-engine-rewind/engine_lab.py" --help
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/rewind-test/hoshimemo-rewind/runtime/python.exe" "$env:RUNNER_TEMP/rewind-test/hoshimemo-engine-rewind/test_save_history.py"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python engine-rewind/build_player.py fvp-engine-rewind-1.10.zip FVP-Text-Jump.cmd
+          python engine-rewind/build_player.py fvp-engine-rewind-1.11.zip FVP-Text-Jump.cmd
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmd /d /c "echo 0| FVP-Text-Jump.cmd"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -42,12 +42,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release upload 1.10 FVP-Text-Jump.cmd --clobber
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git fetch origin refs/tags/1.10
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $previous = git rev-parse FETCH_HEAD
-          git push "--force-with-lease=refs/tags/1.10:${previous}" origin "HEAD:refs/tags/1.10"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          gh release edit 1.10 --latest --title "1.10 · 五作引擎层文本回跳正式版" --notes-file engine-rewind/README.md
+          if ((Get-Content VERSION -Raw).Trim() -ne '1.11') { throw 'Unexpected version' }
+          $notes = ((Get-Content CHANGELOG.md -Raw) -split '## 1.10 正式版')[0] -replace '^# 引擎版更新日志\s*',''
+          $notes += "`n推荐下载 FVP-Text-Jump.cmd。ZIP 用于独立副本安装。纯 AI 代码，无人工审查。`n[安装说明](https://github.com/NovaJack-debug/fvp-text-jump/blob/1.11/README.md) · [技术文档](https://github.com/NovaJack-debug/fvp-text-jump/blob/1.11/docs/engine-rewind.md)"
+          Set-Content release-notes.md $notes -Encoding utf8NoBOM
+          gh release create 1.11 FVP-Text-Jump.cmd fvp-engine-rewind-1.11.zip --target $env:GITHUB_SHA --latest --title "1.11 · 星辰恋曲的白色永恒 FHD 本篇与 Finale 引擎回跳" --notes-file release-notes.md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
