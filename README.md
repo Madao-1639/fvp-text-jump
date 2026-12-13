@@ -56,5 +56,6 @@ py -3.12 engine-rewind/build_player.py fvp-engine-rewind-1.11.zip FVP-Text-Jump.
 ## 友情链接
 
 - [樱花萌放高清化及体验优化补丁](https://github.com/NovaJack-debug/Sakura-1440p-patch)
+- [FAVORITE HD作品多合一体验优化补丁](https://github.com/NovaJack-debug/Favorite-HD-RFVP-Patch)
 
 [返回 FVP 补丁项目导航](https://github.com/NovaJack-debug/FVP-Project-Hub)
