@@ -1,3 +1,5 @@
+# 前言
+
 本项目无[FAVORITE HD作品多合一补丁](https://github.com/NovaJack-debug/Favorite-HD-RFVP-Patch)的多种优化如文本可缩放且带有自适应阴影 立绘可缩放拖动旋转等功能，如有更多功能需要不建议使用本项目。本项目对比[FAVORITE HD作品多合一补丁](https://github.com/NovaJack-debug/Favorite-HD-RFVP-Patch)的优势仅有完全兼容原版存档。
 
 # 1.11 引擎层文本回跳
