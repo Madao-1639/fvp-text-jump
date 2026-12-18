@@ -40,13 +40,6 @@ def atomic(path, data):
         dest.unlink(missing_ok=True)
 
 
-def profile(game):
-    hits = [(k,p) for k,p in engine.PROFILES.items() if (game / p.executable).is_file()]
-    if len(hits) != 1:
-        raise ValueError("请选择包含单个受支持 HD 游戏 EXE 的目录。")
-    return hits[0]
-
-
 def paths(game):
     return game / STATE, game / STATE / "record.json"
 
@@ -69,27 +62,42 @@ def managed(game, p):
     return (p.executable, DLL, BAT) + ((p.loader, original_chs(p)) if p.chs_files else ())
 
 
+def load_record(record, game, p):
+    if not record.is_file():
+        raise ValueError("缺少安装记录 record.json。请检查补丁目录与备份，勿直接覆盖安装。")
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+        for name in managed(game, p):
+            if not isinstance(data["patched"][name], str):
+                raise ValueError
+            if data["original"][name] is not None and not isinstance(data["original"][name], str):
+                raise ValueError
+        return data
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ValueError("安装记录 record.json 已损坏，请保留补丁目录和备份，勿直接覆盖安装。") from exc
+
+
+def check_installation(game, p, record):
+    hashes = load_record(record, game, p)["patched"]
+    for name in managed(game, p):
+        engine.require_file(game / name, hashes[name], "已安装文件",
+                            "请保留 .fvp-text-jump 备份，检查安装后是否替换过文件。")
+    engine.require_assets(game, p, original_chs(p) if p.chs_files else None)
+
+
 def install(game):
-    key, p = profile(game)
+    key, p = engine.identify(game)
     state, record = paths(game)
     with lock(game):
         if record.exists():
-            data = json.loads(record.read_text())
-            if all((game/n).is_file() and engine.digest(game/n)==data["patched"][n] for n in managed(game,p)):
-                print("已安装。请从汉化启动脚本进入游戏。")
-                return
-            raise ValueError("检测到未完成的安装或文件变动，请先选择卸载以恢复原文件。")
+            check_installation(game, p, record)
+            print("已安装。请从汉化启动脚本进入游戏。切换补丁版本请先卸载再安装。")
+            return
         if state.exists():
             raise ValueError("补丁目录已存在，请检查：" + str(state))
-        if engine.digest(game/p.executable) != p.executable_hash:
-            raise ValueError("引擎版本不匹配。")
-        for name,expected in p.scripts.items():
-            if not engine.accepts_script(game/name,name,expected):
-                raise ValueError("历史窗口脚本布局不匹配：" + name)
-        for name, expected in p.components.items():
-            if engine.digest(game/name) != expected:
-                raise ValueError("汉化启动组件版本不匹配：" + name)
-        exe,_ = engine.edition_imports((game/p.executable).read_bytes(),engine.MEMORY_SWAPS,engine.MEMORY_STDCALL)
+        original_exe = engine.require_engine(game / p.executable, p)
+        engine.require_assets(game, p)
+        exe, _ = engine.edition_imports(original_exe, engine.MEMORY_SWAPS, engine.MEMORY_STDCALL)
         patch = {p.executable:exe, DLL:(APP/"payload"/key/DLL).read_bytes(), BAT:ENTRY}
         if p.chs_files:
             if (game/original_chs(p)).exists():
@@ -146,29 +154,21 @@ def restore(game,p,data):
 
 
 def uninstall(game):
-    _,p=profile(game)
+    _,p=engine.identify(game)
     state,record=paths(game)
-    if not record.is_file():
+    if not state.exists():
         print("此目录未安装本管理器的补丁。")
         return
     with lock(game):
-        restore(game,p,json.loads(record.read_text()))
+        restore(game,p,load_record(record, game, p))
     print("卸载完成，普通存档和回跳历史已保留。")
 
 
 def launch(game):
-    _,p=profile(game)
+    _,p=engine.identify(game)
     state,record=paths(game)
     with lock(game):
-        hashes=json.loads(record.read_text())["patched"]
-        for n in managed(game,p):
-            if engine.digest(game/n)!=hashes[n]: raise ValueError("已安装文件变化：" + n)
-        if p.chs_files:
-            for name, expected in {**p.components, **p.scripts}.items():
-                if name == p.loader:
-                    name = original_chs(p)
-                if engine.digest(game/name) != expected:
-                    raise ValueError("CHS file changed: " + name)
+        check_installation(game, p, record)
         engine.launch_lab.GAME=game
         engine.launch_lab.ENGINE=game/p.executable
         engine.launch_lab.LOADER=game/(original_chs(p) if p.chs_files else p.loader)
@@ -182,8 +182,8 @@ def main():
         commands[sys.argv[1]](Path(sys.argv[2]).resolve(strict=True))
         return
     game=Path(os.environ["FVP_PLAYER_ENTRY"]).resolve().parent
-    try: detected=profile(game)[0]
-    except ValueError: detected="未检测到支持的游戏"
+    try: detected=engine.identify(game)[0]
+    except ValueError as exc: detected=str(exc)
     print("FVP 文本回跳管理器\n当前目录：",game,"\n识别结果：",detected)
     print("1  自动安装到当前目录\n2  手动输入目录安装\n3  手动卸载\n0  退出")
     choice=input("请选择：").strip()
@@ -201,4 +201,8 @@ if __name__=="__main__":
     try: main()
     except (OSError, ValueError, KeyError) as exc:
         print("操作未完成：",exc)
+        # The CHS entry creates its own console, which would close immediately.
+        if sys.argv[1:] == ["launch", "."] and sys.stdin.isatty() and sys.stdout.isatty():
+            with contextlib.suppress(EOFError):
+                input("按回车键关闭窗口。")
         sys.exit(1)

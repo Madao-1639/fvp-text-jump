@@ -20,7 +20,7 @@ sys.path[:0] = [str(LAB), str(REFERENCE)]
 import launch_lab
 from prepare_game import PINNED_EXE, STDCALL, SWAPS, edition_imports, fix_bridge_forwarders
 from rewind_store import RewindStore
-from script_layout import accepts_script
+from script_layout import read_asset, require_script
 from save_history import SaveHistory
 import sqlite3
 
@@ -113,6 +113,45 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def identify(game):
+    hits = [(key, p) for key, p in PROFILES.items() if (game / p.executable).is_file()]
+    if not hits:
+        names = "、".join(p.executable for p in PROFILES.values())
+        raise ValueError(f"未找到受支持的引擎 EXE。请选择含以下文件之一的游戏根目录。\n{names}\n"
+                         "白永两作需 FHD 的 CHS 移植汉化，单独的 -CN.exe 或 -CNtest.exe 不适用。")
+    if len(hits) > 1:
+        raise ValueError("目录中有多款游戏，请分开安装。检测到 " + "、".join(p.executable for _, p in hits))
+    return hits[0]
+
+
+def require_file(path, expected, kind, hint):
+    launch_lab.validate_local(path)
+    data = read_asset(path, kind, hint)
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected:
+        raise ValueError(f"{kind} {path.name} 版本不匹配。{hint}\n"
+                         f"实际 SHA-256 {actual}\n需要 SHA-256 {expected}")
+    return data
+
+
+def require_engine(path, profile):
+    return require_file(path, profile.executable_hash, "游戏引擎",
+                        f"请恢复对应版本的 {profile.executable}。如已装旧版回跳，请先用原管理器卸载。")
+
+
+def require_components(game, profile, loader=None):
+    for name, expected in profile.components.items():
+        file = loader if loader and name == profile.loader else name
+        require_file(game / file, expected, "汉化组件",
+                     f"请检查与 {profile.loader} 配套的汉化文件，避免混用不同版本。")
+
+
+def require_assets(game, profile, loader=None):
+    for name, expected in profile.scripts.items():
+        require_script(game / name, name, expected)
+    require_components(game, profile, loader)
+
+
 def baseline(profile):
     game = profile.game
     for path in (profile.directory, game, profile.state, game / "save", game / "FVPLOG.ini"):
@@ -121,16 +160,9 @@ def baseline(profile):
         if path.is_symlink() or path.is_junction():
             raise ValueError(f"Unexpected linked file or directory: {path}")
         launch_lab.validate_local(path)
-    for name, expected in profile.scripts.items():
-        if not accepts_script(game / name, name, expected):
-            raise ValueError(f"Incompatible history script layout: {name}")
-    for name, expected in profile.components.items():
-        if digest(game / name) != expected:
-            raise ValueError(f"Unexpected laboratory asset: {name}")
+    require_assets(game, profile)
     original = profile.state / Path(profile.executable).with_suffix(".original")
-    if digest(original) != profile.executable_hash:
-        raise ValueError("Unexpected experimental engine build")
-    return edition_imports(original.read_bytes(), MEMORY_SWAPS, MEMORY_STDCALL)
+    return edition_imports(require_engine(original, profile), MEMORY_SWAPS, MEMORY_STDCALL)
 
 
 def build(compiler, profile):
@@ -170,7 +202,7 @@ def validate(profile):
     executable, _ = baseline(profile)
     expected = (profile.state / "bridge.sha256").read_text(encoding="ascii")
     if profile.engine.read_bytes() != executable or digest(profile.game / "RWBench.dll") != expected:
-        raise ValueError("The experiment EXE or DLL differs from the local build")
+        raise ValueError("副本中的引擎 EXE 或 RWBench.dll 已变动，请核对安装文件。")
 
 
 def serve_memory_request(db, connection, history):
@@ -249,7 +281,7 @@ def main():
     if args.build:
         build(args.build.resolve(strict=True), profile)
     validate(profile)
-    print("Verified: unmodified Chinese and Japanese HCB files.", flush=True)
+    print("校验通过，脚本、引擎及汉化组件符合当前适配要求。", flush=True)
     if args.check or args.build:
         return
 
@@ -268,4 +300,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

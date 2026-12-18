@@ -29,7 +29,7 @@ PINNED_FILES = {
 
 def validate_local(path):
     if path.resolve() != path or (path.is_file() and path.stat().st_nlink != 1):
-        raise ValueError(f"Linked test path: {path}")
+        raise ValueError(f"检测到链接路径 {path}。请使用独立的本地文件，避免影响其他副本。")
 
 
 def validate_copy():
@@ -59,7 +59,7 @@ def exclusive_session():
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
-            raise ValueError("The rewind test is already running. Close the previous test console first.") from error
+            raise ValueError("回跳服务正在运行或无法取得独占锁。请先退出游戏并关闭原服务窗口。") from error
         try:
             yield
         finally:
