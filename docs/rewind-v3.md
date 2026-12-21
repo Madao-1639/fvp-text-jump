@@ -4,7 +4,7 @@
 
 ## 文件名和生成
 
-将说明放在 HCB 同一目录，完整文件名后追加 `.rfvp-rewind.json`。例如 `scn.hcb.rfvp-rewind.json`。普通玩家无需手动生成。工具在 fvp-text-jump 的 hcb 分支提供，使用 Python 3.10 或更新版本即可。
+将说明放在 HCB 同一目录，完整文件名后追加 `.rfvp-rewind.json`。例如 `scn.hcb.rfvp-rewind.json`。普通玩家无需手动生成。下列命令适用于带第三版支持的 `rewind_map.py` 和 Python 3.10 或更新版本。该工具独立维护，未随 RFVP 或 FVP main 发行包提供。
 
 在包含 `rewind_map.py` 的文件夹打开终端，将示例路径和实现名换成实际值。每行都是可单独执行的命令。
 
