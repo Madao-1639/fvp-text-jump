@@ -107,6 +107,7 @@ static BOOL vm_matches(unsigned char *base, VmCall **out) {
         {26, 2, 0x3a5e0, "HistorySet"},
     };
     unsigned char *vm = *(unsigned char **)(base + 0x81368);
+    if (vm) vm += 0x45C; /* engine object is the +0x45C subobject of G */
     if (!vm || !accessible(vm + 0x6a66ec, 8, FALSE) ||
         *(int *)(vm + 0x6a66ec) != API_COUNT) return FALSE;
     VmCall **api = *(VmCall ***)(vm + 0x6a66f0);

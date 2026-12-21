@@ -137,7 +137,13 @@ static void __thiscall history_hit(void *self, const Value *args) {
     unsigned char *fiber = active_fiber(self);
     if (!fiber || *(unsigned *)(fiber + 0x81c) != script.hits[row]) return;
     unsigned char *owner = *native.owner;
-    if (!owner || !(*(unsigned *)(owner + 0x43c) & 4u) || !memory_enabled()) return;
+    if (!owner || !memory_enabled()) return;
+    /* An icon sits outside the x range of the row plate's PrimHit.  Treat
+       the icon as a hit on its row while hovering, not only while the left
+       button is already down: the plate hit runs from mouse movement, and
+       a click over the icon need not produce another hit pass.  Without
+       this, g976 stays unset and the script's 0x8085C guard skips the
+       InputGetDown handler entirely. */
     int icon = icon_row(self);
     if (icon >= 0) ((Value *)(fiber + 0x814))->type = icon == row;
 }
@@ -155,12 +161,16 @@ static void __thiscall history_input(void *self, const Value *args) {
     Value *globals = *(Value **)(engine + 0x68dfbc);
     if (!globals) return;
     Value *selected = &globals[script.selected];
-    if (selected->type != 2 || selected->value < 1 || selected->value > 5) return;
+    /* Icons lie outside the row plate's hit rectangle, so hover may leave
+       selected without a valid row.  Resolve the icon before requiring the
+       selected row to be 1..5. */
     int icon = icon_row(engine);
     if (icon >= 0) {
+        selected->type = 2;
         selected->value = icon + 1;
         return;
     }
+    if (selected->type != 2 || selected->value < 1 || selected->value > 5) return;
     int slot = table_integer(engine, script.slots, selected->value - 1);
     if (slot < 0 || slot > 5) return;
     int age = table_integer(engine, script.ages, slot);
