@@ -12,6 +12,9 @@
 #include "service_client.c"
 #include "steam_adapter.c"
 
+/* The beta.2 host keeps a parent pointer in the image, not the VM itself. */
+enum { ENGINE_OFFSET = 0x45c };
+static unsigned char *parent;
 static int pages;
 static unsigned select_page(HMENU menu, HWND owner) {
     (void)owner;
@@ -79,10 +82,11 @@ static void check_registration(const wchar_t *root, int failure) {
     VmCall *api[API_COUNT] = {[31] = entries, [76] = entries+1, [26] = entries+2};
     VmCall *result[3];
     CHECK(!vm_matches(base, result));
-    *(unsigned char **)(base + 0x81368) = engine;
+    *(unsigned char **)(base + 0x81368) = parent;
     *(int *)(engine + 0x6a66ec) = API_COUNT;
     *(VmCall ***)(engine + 0x6a66f0) = api;
     CHECK(vm_matches(base, result) && result[2] == entries+2);
+    CHECK(engine == parent + ENGINE_OFFSET);
     entries[1].callback = NULL;
     CHECK(!vm_matches(base, result) && entries[0].callback == base + 0x37750);
     const GameCall call = {128, 100, NULL};
@@ -155,20 +159,33 @@ static void capture_line(int n) {
 static void exercise_history(void) {
     CHECK(memory_select(NULL) == 8 && pages == 2);
     Value *input = (Value *)(fiber + 0x814);
-    *(unsigned *)(engine + 0x43c) = 4;
     for (int i = 0; i < 2; ++i) {
+        /* Move directly to the portrait or speaker before pressing the button.
+           The caption plate missed, and the old selection is absent or stale. */
+        *(unsigned *)(parent + 0x43c) = 0;
+        globals[test_layout.selected] = i ? (Value){.type = 2, .value = 5} : (Value){0};
         pressed = i ? 2552 : 2511;
-        *(unsigned *)(fiber + 0x81c) = test_layout.hits[1];
-        Value args[] = {{.type = 2, .value = 2517}, {0}};
-        ((Syscall)callbacks->hit)(engine, args);
-        CHECK(input->type == 1);
+        for (int row = 0; row < 5; ++row) {
+            *(unsigned *)(fiber + 0x81c) = test_layout.hits[row];
+            Value args[] = {{.type = 2, .value = 2516 + row}, {0}};
+            input->type = row != 1;  /* Start with the opposite plate result. */
+            ((Syscall)callbacks->hit)(engine, args);
+            CHECK(input->type == (row == 1));
+        }
+        *(unsigned *)(parent + 0x43c) = 4;
         *(unsigned *)(fiber + 0x81c) = test_layout.click;
         ((Syscall)callbacks->input)(engine, NULL);
-        CHECK(globals[964].value == 2 && input->value == 4);
+        CHECK(globals[test_layout.selected].type == 2);
+        CHECK(globals[test_layout.selected].value == 2 && input->value == 4);
         frame();
         CHECK(!engine[0xfcb] && !staged);
     }
     pressed = 0;
+    /* A click with neither an icon nor a valid row must pass through. */
+    globals[test_layout.selected] = (Value){0};
+    ((Syscall)callbacks->input)(engine, NULL);
+    CHECK(input->value == 4 && globals[test_layout.selected].type == 0);
+    globals[test_layout.selected] = (Value){.type = 2, .value = 2};
     *(unsigned *)(fiber + 0x81c) = test_layout.click - 1;
     ((Syscall)callbacks->input)(engine, NULL);
     CHECK(input->value == 4);
@@ -200,12 +217,13 @@ int main(int argc, char **argv) {
     DWORD len = GetCurrentDirectoryW(MAX_PATH, root);
     CHECK(len && len < MAX_PATH && argc == 2);
     CHECK(GetFileAttributesW(L"test-only.flag") != INVALID_FILE_ATTRIBUTES);
-    engine = calloc(1, 0x6a9000);
-    CHECK(engine);
+    parent = calloc(1, ENGINE_OFFSET + 0x6a9000);
+    CHECK(parent);
+    engine = parent + ENGINE_OFFSET;
     CHECK(SetEnvironmentVariableA("FVP_BENCH_PIPE", "wrong-session") && !memory_enabled());
     if (argv[1][0] == 'E') {
         check_registration(root, atoi(argv[1]+1));
-        free(engine);
+        free(parent);
         return 0;
     }
     fiber = engine + 0x68dfc0;
@@ -219,7 +237,7 @@ int main(int argc, char **argv) {
     CHECK(profile && !rewind_profile("unknown.exe"));
     logger = report;
     const RewindEngine mock = {mock_input, mock_syscall, mock_syscall, mock_render,
-                               mock_capture, lookup, hit_test, &engine};
+                               mock_capture, lookup, hit_test, &parent};
     RewindLayout bad = test_layout;
     bad.ages = 3067;
     CHECK(!rewind_init(mock, profile, &bad, &host, FALSE));
@@ -267,7 +285,7 @@ int main(int argc, char **argv) {
     CloseHandle(cancel);
     CloseHandle(child);
     if (((Snapshot *)engine)->data) HeapFree(GetProcessHeap(), 0, (void *)((Snapshot *)engine)->data);
-    free(engine);
+    free(parent);
     printf("32-bit %s session OK\n", argv[1]);
     return 0;
 }
