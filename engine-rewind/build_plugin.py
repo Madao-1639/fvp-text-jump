@@ -22,8 +22,11 @@ if (COMPATIBILITY["schema"] != "rfvp-rewind/3" or COMPATIBILITY["kind"] != "plai
     raise ValueError("Incompatible Steam plugin declaration")
 DLL = "FVP-Text-Jump.plugin.dll"
 RUNTIME = "FVP-Text-Jump"
+SERVICE = "FVP-Text-Jump.exe"
 SOURCES = [PLUGIN / name for name in ("entry.c", "steam_adapter.c", "service_client.c")]
 SOURCES += [ENGINE / name for name in ("engine_rewind.c", "profiles.c", "snapshot_memory.c")]
+MINIZ = PLUGIN / "miniz"
+MINIZ_SOURCES = [MINIZ / name for name in ("miniz.c", "miniz_tdef.c", "miniz_tinfl.c")]
 
 
 def compiler(zig):
@@ -39,38 +42,43 @@ def x86(path):
     return raw[pe:pe+6] == b"PE\x00\x00\x4c\x01"
 
 
-def stage_runtime(runtime, dest):
-    # The application private search path deliberately excludes the game
-    # directory, the system Python installation and the user's site packages.
-    dest.mkdir()
-    parts = ("python.exe python312.dll python312.zip vcruntime140.dll "
-             "vcruntime140_1.dll LICENSE.txt _ctypes.pyd libffi-8.dll "
-             "_sqlite3.pyd sqlite3.dll _multiprocessing.pyd _socket.pyd "
-             "_overlapped.pyd select.pyd _hashlib.pyd libcrypto-3.dll "
-             "_bz2.pyd _lzma.pyd _queue.pyd _uuid.pyd").split()
-    for name in parts:
-        if name == "vcruntime140_1.dll" and not (runtime / name).exists():
-            continue
-        shutil.copyfile(runtime / name, dest / name)
-    if not x86(dest / "python.exe") or not x86(dest / "python312.dll"):
-        raise ValueError("Use the official Python 3.12 win32 embeddable package")
-    (dest / "python312._pth").write_bytes(b"python312.zip\r\n.\r\n")
-    for path in (PLUGIN / "service.py", ENGINE / "save_history.py", ENGINE / "service_api.py",
-                 PLUGIN / "rewind.json", ENGINE / "rewind_spec.py", ENGINE / "rewind-games.json",
-                 ENGINE / "rewind_layout.py", ENGINE / "script_layout.py",
-                 ROOT / "hoshimemo-rewind/rewind_store.py"):
-        shutil.copyfile(path, dest / path.name)
+
+def compile_service(zig, output, *, test=False):
+    """Build the 32-bit native rewind service with the system SQLite DLL."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="FVP service ", dir=str(output.parent)) as tmp:
+        work = Path(tmp)
+        base = [str(zig), "cc", "-target", "x86-windows-gnu", "-std=c11", "-O2",
+                "-DMINIZ_NO_STDIO", "-DMINIZ_NO_TIME", "-DMINIZ_NO_ARCHIVE_APIS",
+                "-I", str(PLUGIN), "-I", str(MINIZ)]
+        if test:
+            base.append("-DFVP_SERVICE_TEST")
+        objects = []
+        service_obj = work / "service_native.o"
+        subprocess.run(base + ["-Wall", "-Wextra", "-Werror", "-c", "-o", str(service_obj),
+                               str(PLUGIN / "service_native.c")], check=True)
+        objects.append(service_obj)
+        for source in MINIZ_SOURCES:
+            obj = work / (source.stem + ".o")
+            subprocess.run(base + ["-w", "-c", "-o", str(obj), str(source)], check=True)
+            objects.append(obj)
+        subprocess.run(base + ["-o", str(output), *map(str, objects),
+                               "-lbcrypt", "-lshell32", "-ladvapi32"], check=True)
 
 
-def manifest(runtime, path):
+def manifest(service, path):
     lines = ["static const struct {const wchar_t *name; DWORD size; const char *sha;} runtime_files[] = {"]
-    for item in sorted(runtime.iterdir()):
+    for item in sorted(service.iterdir()):
+        if not item.is_file():
+            continue
         raw = item.read_bytes()
         lines.append('    {L"%s", %d, "%s"},' % (item.name, len(raw), hashlib.sha256(raw).hexdigest()))
-    path.write_text("\n".join(lines) + "\n};\n", encoding="ascii")
+    lines.append("};")
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
 def build(zig, runtime, output):
+    del runtime  # CLI compatibility with the shared release driver.
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as work:
         temp = Path(work)
@@ -78,7 +86,11 @@ def build(zig, runtime, output):
         folder = package / "plugin"
         folder.mkdir(parents=True)
         service = folder / RUNTIME
-        stage_runtime(runtime, service)
+        service.mkdir()
+        shutil.copyfile(PLUGIN / "rewind.json", service / "rewind.json")
+        compile_service(zig, service / SERVICE)
+        if not x86(service / SERVICE):
+            raise ValueError("Expected 32-bit service")
         manifest(service, temp / "runtime_manifest.h")
         subprocess.run(compiler(zig) + ["-I", str(temp), "-shared", "-s", "-o", str(folder/DLL),
                                        *map(str, SOURCES), "-luser32", "-lbcrypt"], check=True, cwd=temp)
@@ -86,6 +98,8 @@ def build(zig, runtime, output):
             raise ValueError("Expected 32-bit DLL")
         shutil.copyfile(PLUGIN / "README.md", package / "Steam-Plugin.md")
         shutil.copyfile(ROOT / "LICENSE", package / "LICENSE.txt")
+        if (MINIZ / "MINIZ-LICENSE.txt").is_file():
+            shutil.copyfile(MINIZ / "MINIZ-LICENSE.txt", package / "MINIZ-LICENSE.txt")
         archive = temp / "out.zip"
         with ZipFile(archive, "w", ZIP_DEFLATED) as out:
             for path in sorted(package.rglob("*")):

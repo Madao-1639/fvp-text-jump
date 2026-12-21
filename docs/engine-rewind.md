@@ -26,19 +26,19 @@ python engine-rewind/tests/verify_host.py $zip
 
 ## 七作版和 Steam 插件如何共用代码
 
-[回跳核心](../engine-rewind/hoshimemo-engine-rewind/engine_rewind.c)负责历史行、图标命中、序列化时机、读档排队和分支截断。[接口](../engine-rewind/hoshimemo-engine-rewind/rewind_core.h)传入原生调用、宿主状态、脚本布局和读档方式。[配置表](../engine-rewind/hoshimemo-engine-rewind/profiles.c)保存各引擎的原生入口、变量总数和预览编码。两种入口都只读 HCB，服务端共用[快照协议](../engine-rewind/hoshimemo-engine-rewind/service_api.py)、分块存储和存档关联。
+[回跳核心](../engine-rewind/hoshimemo-engine-rewind/engine_rewind.c)负责历史行、图标命中、序列化时机、读档排队和分支截断。[接口](../engine-rewind/hoshimemo-engine-rewind/rewind_core.h)传入原生调用、宿主状态、脚本布局和读档方式。[配置表](../engine-rewind/hoshimemo-engine-rewind/profiles.c)保存各引擎的原生入口、变量总数和预览编码。两种入口都只读 HCB，服务端遵循相同的快照协议、分块存储和存档关联格式。
 
 | 项目 | 七作版 | Steam 星忆本篇插件预览版 |
 | --- | --- | --- |
 | 加载 | [原引擎适配器](../engine-rewind/hoshimemo-engine-rewind/original_adapter.c)在 DLL 装载时检查并接入 | [插件入口](../engine-rewind/steam-plugin/entry.c)由中文宿主调用，游戏目录内保留原 EXE 和脚本 |
 | 历史窗口 | 在回调注册前接入 | [Steam 适配器](../engine-rewind/steam-plugin/steam_adapter.c)在主线程确认已注册的三个回调，核对名称、参数和原始入口 |
 | 快照恢复 | 原版文件接口桥接 | 仅在已排队的回跳读档中交给引擎内存快照，普通存读档继续使用游戏文件接口 |
-| 运行环境 | 管理器附带运行时和启动入口 | 插件子目录附带独立运行时，每个游戏进程单独启动服务，游戏退出时一并结束 |
+| 运行环境 | 管理器附带运行时和启动入口 | 插件子目录附带独立原生 32 位服务进程，不携带 Python 或 SQLite DLL；每个游戏进程单独启动服务，游戏退出时一并结束 |
 | 历史库 | 游戏副本的 `.rwbench` | 本机用户的 `LocalAppData`，按 Steam 应用、语言和脚本版本隔离 |
 
 ### 构建和验证独立插件
 
-使用 Windows、Zig 0.14.1、Python 3.12 和解压后的 Python 3.12 **win32 embeddable** 运行时。在仓库根目录打开 PowerShell，将下方两个路径改成自己的工具位置。构建和模拟测试均不需要游戏资源。
+使用 Windows 和 Zig 0.14.1。共享发布驱动仍会传入 Python 运行时路径，Steam 插件已不再把它打包进产物。在仓库根目录打开 PowerShell，将下方路径改成自己的工具位置。构建和模拟测试均不需要游戏资源。
 
 ```powershell
 $zig = 'C:\tools\zig\zig.exe'

@@ -261,7 +261,25 @@ int main(int argc, char **argv) {
         engine[0xfcb] = 0;
         frame();
     }
-    if (!strcmp(argv[1], "unavailable")) {
+    if (!strcmp(argv[1], "fail")) {
+        /* A failed archive write must not acknowledge S, and must leave the
+           service alive for subsequent requests. Signal the caller so it can
+           lock the SQLite archive while this live service remains running. */
+        CHECK(ordinary_history('B', 1, path));
+        FILE *save = fopen(path, "wb");
+        CHECK(save && fwrite("fail", 1, 4, save) == 4);
+        CHECK(!fclose(save));
+        FILE *ready = fopen("fail.ready", "wb");
+        CHECK(ready && fclose(ready) == 0);
+        DWORD start = GetTickCount();
+        while (GetFileAttributesA("fail.go") == INVALID_FILE_ATTRIBUTES) {
+            CHECK(GetTickCount() - start < 10000);
+            Sleep(10);
+        }
+        CHECK(!ordinary_history('S', 1, path));
+        CHECK(steam_active());
+        errors = 0;  /* ordinary-history-failed is expected here. */
+    } else if (!strcmp(argv[1], "unavailable")) {
         CHECK(memory_prepare_load(39));
         memory_finish_load();
         *(const char **)(engine + PROJECT_PATH) = NULL;

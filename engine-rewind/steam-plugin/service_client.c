@@ -36,8 +36,8 @@ BOOL steam_start(const wchar_t *game, PortLog log) {
     swprintf(cancel_name, ARRAYSIZE(cancel_name), L"Local\\FvpCancel-%hs", session);
     if (wcslen(game) + 60 >= MAX_PATH) return FALSE;
     swprintf(dir, ARRAYSIZE(dir), L"%ls\\plugin\\FVP-Text-Jump", game);
-    swprintf(exe, ARRAYSIZE(exe), L"%ls\\python.exe", dir);
-    swprintf(args, ARRAYSIZE(args), L"\"%ls\" -I -B service.py %hs %lu", exe, session,
+    swprintf(exe, ARRAYSIZE(exe), L"%ls\\FVP-Text-Jump.exe", dir);
+    swprintf(args, ARRAYSIZE(args), L"\"%ls\" %hs %lu", exe, session,
              (unsigned long)GetCurrentProcessId());
 
     HANDLE ready = CreateEventW(NULL, TRUE, FALSE, ready_name);

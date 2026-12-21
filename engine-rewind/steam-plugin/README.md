@@ -2,18 +2,18 @@
 
 `plugin/FVP-Text-Jump/rewind.json` 声明 HoshiPlugin 接口版本 1、x86 架构、对应宿主和普通脚本指纹。它随插件自动安装并受 DLL 完整性检查保护。请保留在原位置。游戏目录里同名脚本的附加说明不能更改插件接受的宿主或脚本。
 
-本版与七作管理器共用历史窗口解析器。在确认普通中文脚本完整匹配后，插件按当前文件读取五行位置、点击入口和相关变量。宿主和脚本的支持范围未变。无需另装七作管理器或旧版脚本回跳。
+本版使用原生 32 位服务进程，不携带或依赖 Python 运行时。历史窗口布局与脚本指纹已在本版固定校验；原有 `history.sqlite3` 历史库格式保持不变。宿主和脚本的支持范围未变。无需另装七作管理器或旧版脚本回跳。
 
 适用于 Madao-1639 的 [HoshiMemo CN HD Port v0.2.0-beta.2](https://github.com/Madao-1639/Hoshizora_no_Memoria_CN_HD_Port/tree/v0.2.0-beta.2)，32 位 Steam HD 引擎、基础中文脚本。测试版。初次使用请备份存档。仅安装 v0.1.2 的旧启动器无法加载插件。此包不含汉化、游戏或启动器。
 
 ## 验证范围
 
-已验证 32 位插件接口、Steam HD 引擎文件及脚本匹配、冲突停用、模拟历史点击、F7 分页与跨进程存档关联。尚未用真实 `beta.2` 宿主进入游戏验证。此包不适用于 Eternal Heart、英文入口或其他作品。
+已验证 32 位插件接口、Steam HD 引擎文件及脚本匹配、冲突停用、模拟历史点击、F7 分页、跨进程存档关联和异常写入回退。真实 `beta.2` 宿主实机已验证基本接入、F7、回跳与语音重播。此包不适用于 Eternal Heart、英文入口或其他作品。
 
 ## 安装
 
 1. 退出游戏。确认已装上述插件宿主且使用普通版 `scn.hcb`。旧的「可选功能-文本回跳」脚本与插件互斥，使用前请按汉化作者说明恢复普通版。请勿叠加安装七作回跳管理器。
-2. 将压缩包内的整个 `plugin` 文件夹合并到游戏根目录。保留已有的其他插件。检查 `plugin\FVP-Text-Jump.plugin.dll` 和 `plugin\FVP-Text-Jump\python.exe` 均存在，后者仅供插件自动启动服务。无需安装 Python。
+2. 将压缩包内的整个 `plugin` 文件夹合并到游戏根目录。保留已有的其他插件。检查 `plugin\FVP-Text-Jump.plugin.dll` 和 `plugin\FVP-Text-Jump\FVP-Text-Jump.exe` 均存在，后者仅供插件自动启动服务。无需安装 Python。
 3. 通过支持插件的中文入口 `Memoria.exe` 启动。查看游戏目录的 `hoshi_plugin.log`，出现 `Ready: Chinese backlog` 说明已接入。直接运行原版英文 EXE 不加载本插件。RFVP 有自己的回跳功能，无需此包。
 
 ## 使用和卸载

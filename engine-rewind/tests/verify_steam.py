@@ -1,12 +1,15 @@
 """Windows integration checks. Never launch a game or use the user's save folder."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZipFile
 
 TESTS = Path(__file__).resolve().parent
@@ -42,56 +45,50 @@ def static_layout(exe, script):
     print("Steam PE and Chinese VM registration layout OK")
 
 
-def check_abi(folder, exe, script, legacy):
+def build_probe(zig, output, cwd):
+    subprocess.run(build.compiler(zig) + ["-s", "-o", str(output),
+                   str(TESTS / "check_plugin_abi.c"), "-lshell32"], check=True, cwd=cwd)
+
+
+def check_abi(folder, exe, script, legacy, probe):
     before = {p: hashlib.sha256(p.read_bytes()).digest() for p in (exe, script, legacy) if p}
     static_layout(exe, script)
     target = folder / "scn.hcb"
     image = folder / "HoshiMemo_HD.exe"
-    runtime = folder / "plugin" / build.RUNTIME
 
-    def probe(code):
-        subprocess.run([runtime/"python.exe", "-I", "-B", TESTS/"check_plugin_abi.py",
-                        folder, str(code)], check=True, timeout=15, cwd=folder)
+    def check(code):
+        subprocess.run([str(probe), str(folder), str(code)], check=True, timeout=15)
 
     shutil.copyfile(exe, image)
     shutil.copyfile(script, target)
-    probe(0)
-    probe(3)
-    probe(5)
+    check(0)
+    check(3)
+    check(5)
     if legacy:
         shutil.copyfile(legacy, target)
-        probe(6)
+        check(6)
     target.write_bytes(bytes(script.stat().st_size))
-    probe(7)
+    check(7)
     shutil.copyfile(script, target)
     image.write_bytes(bytes(exe.stat().st_size))
-    probe(4)
+    check(4)
     shutil.copyfile(exe, image)
-    for name in ("service.py", "rewind.json", "rewind-games.json"):
-        item = runtime/name
+    runtime = folder / "plugin" / build.RUNTIME
+    for name in (build.SERVICE, "rewind.json"):
+        item = runtime / name
         original = item.read_bytes()
         item.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
-        probe(8)
+        check(8)
         item.write_bytes(original)
     assert not (folder/"profile").exists()
     assert all(hashlib.sha256(p.read_bytes()).digest() == digest for p, digest in before.items())
 
-
 def check_session(zig, folder):
     runtime = folder / "plugin" / build.RUNTIME
-    # Redirect both known folders inside this throwaway runtime only. Neither
-    # the package nor users' actual profiles are touched by the simulation.
-    service = runtime/"service.py"
-    script = service.read_text(encoding="utf-8")
-    start = script.index("def directories():")
-    end = script.index("class SteamHistory", start)
-    mock = ('def directories():\n    root = Path(__file__).resolve().parents[2]\n'
-            '    assert (root / "test-only.flag").is_file()\n'
-            '    return root / "profile", root / "state"\n\n\n')
-    if not (folder/"scn.hcb").exists():
-        mock += ('def read_layout():\n    import struct\n'
-                 '    return struct.pack("<11I",1,3067,400,445,490,535,580,800,964,987,984)\n\n')
-    service.write_text(script[:start]+mock+script[end:], encoding="utf-8")
+    # Replace the packaged service with a test build that can redirect its
+    # profile/state directories and simulate an invalid layout. The temporary
+    # package copy is discardable; no user profile or game folder is touched.
+    build.compile_service(zig, runtime / build.SERVICE, test=True)
     (folder/"test-only.flag").touch()
     saves = folder/"profile/save"
     saves.mkdir(parents=True)
@@ -99,24 +96,52 @@ def check_session(zig, folder):
     subprocess.run(build.compiler(zig) + ["-s", "-o", runner, TESTS/"steam_session.c",
                    build.ENGINE/"engine_rewind.c", build.ENGINE/"profiles.c",
                    "-luser32", "-lbcrypt"], check=True, cwd=folder)
+    env = os.environ.copy()
+    env["FVP_TEST_STATE_DIR"] = str(folder / "state")
+    env["FVP_TEST_PROFILE_DIR"] = str(folder / "profile")
+    bad_env = env.copy()
+    bad_env["FVP_TEST_BAD_LAYOUT"] = "1"
     save = saves / "s001.bin"
     for mode in ("E10", "E11", "E12", "E0"):
-        subprocess.run([runner, mode], cwd=folder, timeout=15, check=True)
+        subprocess.run([runner, mode], cwd=folder, timeout=15, check=True, env=env)
     for mode in ("save", "restore", "unavailable", "changed"):
         if mode == "changed":
             save.write_bytes(b"different")
-        subprocess.run([runner, mode], cwd=folder, timeout=35, check=True)
+        subprocess.run([runner, mode], cwd=folder, timeout=35, check=True, env=env)
         assert (folder/"state/history.sqlite3").is_file()
         assert list(saves.iterdir()) == [save]
         assert save.read_bytes() == (b"different" if mode == "changed" else b"test")
+    # A failed archive write must not acknowledge success or corrupt history.
+    db = folder/"state/history.sqlite3"
+    failing = subprocess.Popen([runner, "fail"], cwd=folder, env=env)
+    lock = None
+    try:
+        deadline = time.time() + 10
+        while not (folder/"fail.ready").is_file():
+            assert failing.poll() is None, failing.wait()
+            assert time.time() < deadline, "fail test did not reach SQLite save"
+            time.sleep(0.02)
+        before = db.read_bytes()
+        lock = sqlite3.connect(str(db), isolation_level=None)
+        lock.execute("BEGIN EXCLUSIVE")
+        (folder/"fail.go").touch()
+        assert failing.wait(timeout=35) == 0
+    finally:
+        if lock:
+            lock.execute("ROLLBACK")
+            lock.close()
+        if failing.poll() is None:
+            failing.kill()
+            failing.wait()
+    assert db.read_bytes() == before
+    check = sqlite3.connect(str(db))
+    assert check.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    check.close()
     # A live, responsive service with a malformed layout must leave every
     # callback and call site intact and shut down without waiting for game exit.
-    invalid = service.read_text(encoding="utf-8").replace("layout = read_layout()", "layout = bytes(44)")
-    service.write_text(invalid, encoding="utf-8")
-    subprocess.run([runner, "E15"], cwd=folder, timeout=15, check=True)
-    (runtime/"python.exe").rename(runtime/"offline.exe")
-    subprocess.run([runner, "E13"], cwd=folder, timeout=15, check=True)
-
+    subprocess.run([runner, "E15"], cwd=folder, timeout=15, check=True, env=bad_env)
+    (runtime/build.SERVICE).rename(runtime/"offline.exe")
+    subprocess.run([runner, "E13"], cwd=folder, timeout=15, check=True, env=env)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -133,19 +158,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="FVP Plugin ") as tmp, ZipFile(args.package) as package:
         assert package.testzip() is None
         assert not any(s.lower().endswith((".bin", ".hcb", ".sqlite3")) for s in package.namelist())
+        zig = args.zig.resolve(strict=True)
+        probe = Path(tmp) / "check_plugin_abi.exe"
+        build_probe(zig, probe, Path(tmp))
         if args.exe:
             fixture = Path(tmp)/"ABI 测试"
             package.extractall(fixture)
-            check_abi(fixture, args.exe, args.script, args.legacy)
+            check_abi(fixture, args.exe, args.script, args.legacy, probe)
         folder = Path(tmp)/"session"
         package.extractall(folder)
         if args.script:
             shutil.copyfile(args.script, folder/"scn.hcb")
         if not args.exe:
-            subprocess.run([folder/"plugin"/build.RUNTIME/"python.exe", "-I", "-B",
-                            TESTS/"check_plugin_abi.py", folder, "4"], cwd=folder,
-                           check=True, timeout=15)
-        check_session(args.zig.resolve(strict=True), folder)
+            subprocess.run([str(probe), str(folder), "4"], check=True, timeout=15)
+        check_session(zig, folder)
 
 
 if __name__ == "__main__":
