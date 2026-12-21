@@ -82,7 +82,7 @@ def check_installation(game, p, record):
     for name in managed(game, p):
         engine.require_file(game / name, hashes[name], "已安装文件",
                             "请保留 .fvp-text-jump 备份，检查安装后是否替换过文件。")
-    engine.require_assets(game, p, original_chs(p) if p.chs_files else None)
+    return engine.require_assets(game, p, original_chs(p) if p.chs_files else None)
 
 
 def install(game):
@@ -168,12 +168,12 @@ def launch(game):
     _,p=engine.identify(game)
     state,record=paths(game)
     with lock(game):
-        check_installation(game, p, record)
+        layout = check_installation(game, p, record)
         engine.launch_lab.GAME=game
         engine.launch_lab.ENGINE=game/p.executable
         engine.launch_lab.LOADER=game/(original_chs(p) if p.chs_files else p.loader)
         print("游戏运行期间请保留此窗口，退出游戏后可关闭。",flush=True)
-        engine.serve_memory()
+        engine.serve_memory(layout)
 
 
 def main():

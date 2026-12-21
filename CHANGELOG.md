@@ -1,5 +1,29 @@
 # 引擎版更新日志
 
+## 1.13 正式版 · 2026-12-21
+
+### 下载与升级
+
+| 使用方式 | 下载文件 |
+| --- | --- |
+| 七作原引擎，只需要回跳 | **FVP-Text-Jump.cmd**。已安装 1.12 或更早的单文件管理器时，先用原管理器选 3 卸载，再用新版选 1 安装。保留存档和回跳历史。 |
+| 七作独立副本 | `fvp-engine-rewind-1.13.zip`，解压后运行 Install.cmd |
+| 七作插件管理（预览） | `FVP-Plugin-Host-0.1.0-preview.1-x86.zip` 已包含三款插件。与单文件版二选一。 |
+| Steam 星忆本篇，已装 Madao v0.2.0-beta.2 宿主和匹配的普通中文脚本 | `FVP-Text-Jump-Hoshi-Steam-0.1.0-beta.3.zip`，仅适用本篇 |
+| 单独更新七作插件 | 文件名含 Text-Jump、HighDPI、WindowFix 的三个 preview.1 ZIP，需先安装七作宿主 |
+
+### 本次更新
+
+- **动态定位回跳入口。** 按当前脚本的指令关系查找五行历史、点击入口和历史变量。译文长度改变、代码移动后仍有机会正常使用。动态定位不确定时再核对旧版三个区段及指令边界。仍需匹配的原引擎、脚本和汉化组件。
+- **第三版兼容说明。** 可选的 `rfvp-rewind/3` 记录作品、脚本版本和关键区段指纹。缺少说明仍可检查脚本。已装旧 HCB 回跳时按提示先恢复普通脚本，避免两套回跳同时运行。
+- **存档关联历史。** 普通读档无法恢复历史时清空前一份存档的 F7 列表，避免跳错进度。原有回跳历史沿用。
+- **七作插件宿主预览。** 回跳核心与加载入口分离。首次安装备份并适配 EXE，保留 HCB 和汉化启动器。之后可独立增删、升级、停用插件。默认只启用文本回跳，高 DPI 感知和移出屏幕的窗口修正按需安装。白永两作使用原 CHS，遇到日文代码页无法表示的路径时自动使用临时路径。
+- **Steam 本篇插件 Beta 3。** 复用七作的回跳核心，检查宿主接口、脚本版本与插件组件。脚本回跳冲突或接口被占用时停用并给出日志。与七作宿主、RFVP 分开使用。
+
+七作通过独立副本的安装、启动前检查和卸载还原。插件宿主在七作原汉化启动链上验证了回跳开关，测试在游戏主界面前结束。Steam 插件使用模拟宿主验证。实际游玩中的回跳、显示和读取进度仍需逐作复测。补丁由 AI 编写，未经人工审查。
+
+[七作安装说明](https://github.com/NovaJack-debug/fvp-text-jump/blob/1.13/README.md) · [插件宿主](https://github.com/NovaJack-debug/fvp-text-jump/blob/1.13/engine-rewind/plugin-host/README.md) · [Steam 插件](https://github.com/NovaJack-debug/fvp-text-jump/blob/1.13/engine-rewind/steam-plugin/README.md) · [技术文档](https://github.com/NovaJack-debug/fvp-text-jump/blob/1.13/docs/engine-rewind.md)
+
 ## 1.12 正式版 · 2026-12-18
 
 - 白永本篇和 Finale 的 HCB 支持关键区段校验。安装和启动使用相同规则，引擎与汉化组件继续严格匹配。

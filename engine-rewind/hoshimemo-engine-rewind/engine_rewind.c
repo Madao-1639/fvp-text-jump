@@ -7,55 +7,24 @@
 #include "snapshot_memory.h"
 #include "chs_labels.h"
 
-#ifndef FVP_RW_ENGINE_EXE
-#define FVP_RW_ENGINE_EXE "Hoshimemo_HD.exe"
-#endif
+#include "rewind_core.h"
 
 enum { LIMIT = SNAPSHOT_COUNT, FIRST_SLOT = FVP_RW_NATIVE_FIRST, LABEL_SIZE = 144 };
 enum { HISTORY_INDEX = 0x6a49c4, HISTORY_ROWS = 0x6a49c8, PROJECT_PATH = 0x6a7e64 };
 enum { CREATE_PENDING = 0xfc8, WRITE_PENDING = 0xfca, LOAD_PENDING = 0xfcb, SAVE_SLOT = 0xfcc };
 
 typedef struct {
-    uint8_t type;
-    uint8_t padding[3];
-    int value;
-} Value;
-
-typedef struct {
-    const char *speaker;
-    const char *text;
-    int voice;
-} HistoryRow;
-
-typedef struct {
-    const void *data;
-    DWORD capacity;
-    DWORD used;
-} Snapshot;
-
-typedef struct {
     unsigned sequence;
     wchar_t label[LABEL_SIZE];
 } Point;
 
-typedef void (__thiscall *Syscall)(void *, const Value *);
-typedef void (__thiscall *CreateSnapshot)(void *);
-typedef void (__thiscall *RenderFrame)(void *, int, int);
-typedef enum { RELATIVE_CALL, FUNCTION_POINTER } PatchKind;
+static RewindEngine native;
+static const RewindHost *host;
 
-typedef struct {
-    unsigned offset;
-    unsigned original;
-    const void *replacement;
-    PatchKind kind;
-} Patch;
+static BOOL active_session(void) {
+    return !host->active || host->active();
+}
 
-HANDLE WINAPI rw_open(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
-BOOL WINAPI rw_close(HANDLE);
-HANDLE WINAPI rw_find(LPCSTR, LPWIN32_FIND_DATAA);
-BOOL WINAPI rw_delete(LPCSTR);
-
-static unsigned char *image;
 static Point points[LIMIT];
 static unsigned last_sequence;
 static int dirty_row = -1;
@@ -65,8 +34,7 @@ static BOOL ctrl_down;
 static BOOL open_requested;
 static BOOL trace;
 static unsigned history_tags[100], clicked_tag;
-static unsigned first_row_pc, activate_pc;
-static int display_global, age_global;
+static RewindLayout script;
 static const ChsPair *label_map;
 static unsigned label_count;
 
@@ -81,34 +49,11 @@ static wchar_t label_character(wchar_t c) {
 }
 
 static void log_event(const char *event, unsigned sequence, unsigned value) {
-    FILE *log = fopen(".rwbench\\engine.log", "a");
-    if (!log) return;
-    fprintf(log, "%s %u %u\n", event, sequence, value);
-    fclose(log);
+    if (host->log) host->log(event, sequence, value);
 }
 
 static unsigned index_for(unsigned sequence) {
     return (sequence - 1) % LIMIT;
-}
-
-static BOOL snapshot_path(char path[MAX_PATH], unsigned index) {
-    unsigned char *owner = *(unsigned char **)(image + 0x81368);
-    if (!owner) return FALSE;
-    const char *directory = *(const char **)(owner + PROJECT_PATH);
-    if (!directory) return FALSE;
-    int count = snprintf(path, MAX_PATH, "%s/save/s%03u.bin", directory, FIRST_SLOT + index);
-    return count > 0 && count < MAX_PATH;
-}
-
-static BOOL point_available(unsigned index) {
-    if (memory_enabled()) return memory_size(index) != 0;
-    char path[MAX_PATH];
-    WIN32_FIND_DATAA entry;
-    if (!snapshot_path(path, index)) return FALSE;
-    HANDLE found = rw_find(path, &entry);
-    if (found == INVALID_HANDLE_VALUE) return FALSE;
-    FindClose(found);
-    return entry.nFileSizeLow > 0 && entry.nFileSizeHigh == 0;
 }
 
 static void wide_label(wchar_t *out, const char *text) {
@@ -130,6 +75,10 @@ static void wide_label(wchar_t *out, const char *text) {
 }
 
 static void __thiscall history_set(void *self, const Value *args) {
+    if (!active_session()) {
+        native.history(self, args);
+        return;
+    }
     unsigned char *engine = self;
     int row = *(int *)(engine + HISTORY_INDEX);
     if (args[0].type == 0) dirty_row = -1;
@@ -137,7 +86,7 @@ static void __thiscall history_set(void *self, const Value *args) {
         dirty_row = row;
         if ((unsigned)row < ARRAYSIZE(history_tags)) history_tags[row] = 0;
     }
-    ((Syscall)(image + 0x3a5e0))(self, args);
+    native.history(self, args);
     // Let the engine serialize at its next VM yield, including under Ctrl.
     // Waiting for another render pass can let the next line replace this one.
     if (args[0].type == 2 && args[0].value == 1 && !load_in_flight &&
@@ -159,22 +108,21 @@ static int table_integer(unsigned char *engine, int global, int key) {
     if (id >= 256) return -1;
     unsigned char *table = engine + 0x6a4df0 + 20 * id;
     int cursor = *(int *)(table + 4);
-    typedef Value *(__thiscall *Lookup)(void *, int);
-    const Value *item = ((Lookup)(image + 0x44510))(table, key);
+    const Value *item = native.lookup(table, key);
     *(int *)(table + 4) = cursor;
     return item && item->type == 2 ? item->value : -1;
 }
 
 static unsigned char *active_fiber(unsigned char *engine) {
     int active = *(int *)(engine + 0x6a66d0);
+    if ((unsigned)active >= 32) return NULL;
     return engine + 0x68dfc0 + active * 0xb28;
 }
 
 static int icon_row(unsigned char *engine) {
-    typedef int (__thiscall *HitTest)(void *, int, int);
-    HitTest test = (HitTest)(image + 0x3b8d0);
+    HitTest test = native.test;
     for (int i = 0; i < 5; ++i) {
-        int slot = table_integer(engine, display_global, i);
+        int slot = table_integer(engine, script.slots, i);
         if (slot >= 0 && slot <= 5 &&
             (test(engine, 2510 + slot, 1) || test(engine, 2551 + slot, 1))) return i;
     }
@@ -182,12 +130,13 @@ static int icon_row(unsigned char *engine) {
 }
 
 static void __thiscall history_hit(void *self, const Value *args) {
-    ((Syscall)(image + 0x3b9c0))(self, args);
+    native.hit(self, args);
+    if (!active_session()) return;
     if (args[0].type != 2 || args[0].value < 2516 || args[0].value > 2520) return;
     int row = args[0].value - 2516;
     unsigned char *fiber = active_fiber(self);
-    if (*(unsigned *)(fiber + 0x81c) != first_row_pc + 40u * row) return;
-    unsigned char *owner = *(unsigned char **)(image + 0x81368);
+    if (!fiber || *(unsigned *)(fiber + 0x81c) != script.hits[row]) return;
+    unsigned char *owner = *native.owner;
     if (!owner || !(*(unsigned *)(owner + 0x43c) & 4u) || !memory_enabled()) return;
     int icon = icon_row(self);
     if (icon >= 0) ((Value *)(fiber + 0x814))->type = icon == row;
@@ -196,23 +145,25 @@ static void __thiscall history_hit(void *self, const Value *args) {
 // The script may reuse its selected row without running the hover routine.
 // Dispatch at the row activation input read, which runs in either case.
 static void __thiscall history_input(void *self, const Value *args) {
-    ((Syscall)(image + 0x37750))(self, args);
+    native.input(self, args);
+    if (!active_session()) return;
     unsigned char *engine = self;
     unsigned char *fiber = active_fiber(engine);
-    if (*(unsigned *)(fiber + 0x81c) != activate_pc) return;
+    if (!fiber || *(unsigned *)(fiber + 0x81c) != script.click) return;
     Value *input = (Value *)(fiber + 0x814);
     if (!(input->value & 4) || !memory_enabled()) return;
     Value *globals = *(Value **)(engine + 0x68dfbc);
-    Value *selected = &globals[display_global - 11];
+    if (!globals) return;
+    Value *selected = &globals[script.selected];
     if (selected->type != 2 || selected->value < 1 || selected->value > 5) return;
     int icon = icon_row(engine);
     if (icon >= 0) {
         selected->value = icon + 1;
         return;
     }
-    int slot = table_integer(engine, display_global, selected->value - 1);
+    int slot = table_integer(engine, script.slots, selected->value - 1);
     if (slot < 0 || slot > 5) return;
-    int age = table_integer(engine, age_global, slot);
+    int age = table_integer(engine, script.ages, slot);
     int current = *(int *)(engine + HISTORY_INDEX);
     if ((unsigned)current >= 100 || (unsigned)age >= 100) return;
     unsigned tag = history_tags[(100 + current - age) % 100];
@@ -230,20 +181,9 @@ BOOL ordinary_history(char command, unsigned slot, const char *path) {
     return ok;
 }
 
-static BOOL capture_snapshot(unsigned index, const Snapshot *snapshot) {
-
-    char path[MAX_PATH];
-    if (!snapshot_path(path, index)) return FALSE;
-    HANDLE file = rw_open(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) return FALSE;
-    DWORD written = 0;
-    BOOL success = WriteFile(file, snapshot->data, snapshot->capacity, &written, NULL) &&
-                   written == snapshot->capacity;
-    return rw_close(file) && success;
-}
-
 static void __thiscall snapshot_created(void *self) {
-    ((CreateSnapshot)(image + 0x3de90))(self);
+    native.capture(self);
+    if (!active_session()) return;
     unsigned char *engine = self;
     int row = *(int *)(engine + HISTORY_INDEX);
     if (trace) log_event("serialized", row, dirty_row + 1);
@@ -262,11 +202,12 @@ static void __thiscall snapshot_created(void *self) {
         if (!tag || trace) log_event("memory-capture", tag, row);
         return;
     }
+    if (!host->disk) return;
     unsigned sequence = last_sequence + 1;
     unsigned index = index_for(sequence);
     LARGE_INTEGER before, after, frequency;
     BOOL timing = trace && QueryPerformanceCounter(&before);
-    if (!capture_snapshot(index, snapshot)) {
+    if (!host->disk->write(index, snapshot)) {
         log_event("capture-write-failed", sequence, GetLastError());
         return;
     }
@@ -288,7 +229,7 @@ static unsigned select_point(HWND window) {
         unsigned sequence = last_sequence - age;
         unsigned index = index_for(sequence);
         const Point *point = &points[index];
-        if (point->sequence != sequence || !point_available(index)) continue;
+        if (point->sequence != sequence || !host->disk->available(index)) continue;
         wchar_t item[LABEL_SIZE + 32];
         swprintf(item, LABEL_SIZE + 32, L"%u. %ls", age + 1, point->label);
         if (AppendMenuW(menu, MF_STRING, index + 1, item)) ++available;
@@ -306,11 +247,7 @@ static unsigned select_point(HWND window) {
 static void discard_future(unsigned sequence) {
     for (unsigned i = 0; i < LIMIT; ++i) {
         if (points[i].sequence <= sequence) continue;
-        if (memory_enabled()) memory_discard(i);
-        else {
-            char path[MAX_PATH];
-            if (snapshot_path(path, i)) rw_delete(path);
-        }
+        host->disk->discard(i);
         points[i].sequence = 0;
     }
     last_sequence = sequence;
@@ -319,14 +256,21 @@ static void discard_future(unsigned sequence) {
 static void __thiscall render_frame(void *self, int elapsed, int flags) {
     unsigned char *engine = self;
     static int pending_restore = -1;
+    if (!active_session() && !load_in_flight) {
+        native.render(self, elapsed, flags);
+        return;
+    }
     if (pending_restore >= 0 && !engine[LOAD_PENDING]) {
         char path[MAX_PATH];
         const char *directory = *(const char **)(engine + PROJECT_PATH);
         int n = directory ? snprintf(path, sizeof path, "%s/save/s%03d.bin", directory, pending_restore) : -1;
-        if (n > 0 && n < MAX_PATH) ordinary_history('L', pending_restore, path);
+        if (n <= 0 || n >= MAX_PATH || !ordinary_history('L', pending_restore, path)) {
+            memset(history_tags, 0, sizeof history_tags);
+            memory_clear_timeline();
+        }
         pending_restore = -1;
     }
-    ((RenderFrame)(image + 0x38d20))(self, elapsed, flags);
+    native.render(self, elapsed, flags);
     if (engine[LOAD_PENDING] && !load_in_flight) {
         unsigned slot = *(unsigned *)(engine + SAVE_SLOT);
         pending_restore = slot < 800 ? (int)slot : -1;
@@ -366,11 +310,18 @@ static void __thiscall render_frame(void *self, int elapsed, int flags) {
         open_requested = FALSE;
         unsigned sequence = clicked_tag;
         clicked_tag = 0;
-        if (!sequence) sequence = memory_enabled() ? memory_select(foreground) : select_point(foreground);
-        if (sequence && (memory_enabled() ? memory_prepare_load(sequence) :
-                                           point_available(index_for(sequence)))) {
+        BOOL memory = memory_enabled();
+        if (!memory && !host->disk) return;
+        if (!sequence) sequence = memory ? memory_select(foreground) : select_point(foreground);
+        if (sequence && (memory ? memory_prepare_load(sequence) :
+                                  host->disk->available(index_for(sequence)))) {
+            if (host->stage_load && !host->stage_load()) {
+                memory_finish_load();
+                log_event("load-staging-failed", sequence, 0);
+                return;
+            }
             // The VM has yielded. Queue the same slot read used by the native Load callback.
-            unsigned slot = memory_enabled() ? FIRST_SLOT : FIRST_SLOT + index_for(sequence);
+            unsigned slot = memory ? FIRST_SLOT : FIRST_SLOT + index_for(sequence);
             *(unsigned *)(engine + SAVE_SLOT) = slot;
             engine[LOAD_PENDING] = 1;
             dirty_row = -1;
@@ -383,82 +334,25 @@ static void __thiscall render_frame(void *self, int elapsed, int flags) {
     }
 }
 
-static BOOL install_hooks(void) {
-    if (!_stricmp(FVP_RW_ENGINE_EXE, "Hoshimemo_HD.exe")) {
-        first_row_pc = 0x805cc; activate_pc = 0x808e5; display_global = 987; age_global = 984;
-    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "HoshimemoEH_HD.exe")) {
-        first_row_pc = 0x8614d; activate_pc = 0x86466; display_global = 988; age_global = 985;
-    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "iroseka_HD.exe")) {
-        first_row_pc = 0x69162; activate_pc = 0x6947b; display_global = 929; age_global = 926;
-    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "irohika_HD.exe")) {
-        first_row_pc = 0x7976a; activate_pc = 0x79a83; display_global = 1041; age_global = 1038;
-    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "akaseka_HD.exe")) {
-        first_row_pc = 0x79fb8; activate_pc = 0x7a2d1; display_global = 1070; age_global = 1067;
-    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "WhiteEternity_FHD.exe")) {
-        label_map = chs_main; label_count = ARRAYSIZE(chs_main);
-        first_row_pc = 0x9f6c8; activate_pc = 0x9f9e1; display_global = 0x4de; age_global = 0x4db;
-    } else if (!_stricmp(FVP_RW_ENGINE_EXE, "AstralAir_FHD_Finale.exe")) {
-        label_map = chs_finale; label_count = ARRAYSIZE(chs_finale);
-        first_row_pc = 0xbd8bf; activate_pc = 0xbdbd8; display_global = 0x522; age_global = 0x51f;
-    } else return FALSE;
-    const Patch patches[] = {
-        {0x3fd7f, 0x437750, history_input, FUNCTION_POINTER},
-        {0x403f6, 0x43b9c0, history_hit, FUNCTION_POINTER},
-        {0x3fca3, 0x43a5e0, history_set, FUNCTION_POINTER},
-        {0x3f796, 0x438d20, render_frame, RELATIVE_CALL},
-        {0x3f7d3, 0x43de90, snapshot_created, RELATIVE_CALL},
+const RewindCallbacks *rewind_init(RewindEngine engine, const RewindProfile *profile,
+                                   const RewindLayout *layout,
+                                   const RewindHost *adapter, BOOL tracing) {
+    static const RewindCallbacks callbacks = {
+        history_input, history_hit, history_set, render_frame, snapshot_created
     };
-    if ((uintptr_t)image != 0x400000) return FALSE;
-    for (unsigned i = 0; i < ARRAYSIZE(patches); ++i) {
-        const Patch *patch = &patches[i];
-        const unsigned char *site = image + patch->offset;
-        uint32_t current;
-        memcpy(&current, site, sizeof current);
-        if (patch->kind == RELATIVE_CALL) {
-            if (site[-1] != 0xe8) return FALSE;
-            current += (uintptr_t)(site + 4);
-        } else if ((site[-1] & 0xf8) != 0xb8) {
-            return FALSE;
-        }
-        if (current != patch->original) return FALSE;
+    if (!rewind_layout_valid(profile, layout) || !adapter || host || !engine.input || !engine.hit ||
+        !engine.history || !engine.render || !engine.capture || !engine.lookup ||
+        !engine.test || !engine.owner) return NULL;
+    native = engine;
+    host = adapter;
+    trace = tracing;
+    script = *layout;
+    if (profile->labels == LABEL_MAIN) {
+        label_map = chs_main;
+        label_count = ARRAYSIZE(chs_main);
+    } else if (profile->labels == LABEL_FINALE) {
+        label_map = chs_finale;
+        label_count = ARRAYSIZE(chs_finale);
     }
-    DWORD permissions[ARRAYSIZE(patches)];
-    unsigned writable = 0;
-    for (; writable < ARRAYSIZE(patches); ++writable) {
-        if (!VirtualProtect(image + patches[writable].offset, 4, PAGE_EXECUTE_READWRITE,
-                            &permissions[writable])) break;
-    }
-    BOOL installed = writable == ARRAYSIZE(patches);
-    if (installed) {
-        for (unsigned i = 0; i < ARRAYSIZE(patches); ++i) {
-            const Patch *patch = &patches[i];
-            unsigned char *site = image + patch->offset;
-            uint32_t value = (uintptr_t)patch->replacement;
-            if (patch->kind == RELATIVE_CALL) value -= (uintptr_t)(site + 4);
-            memcpy(site, &value, sizeof value);
-        }
-        FlushInstructionCache(GetCurrentProcess(), image, 0x5d000);
-    }
-    while (writable) {
-        --writable;
-        DWORD old;
-        VirtualProtect(image + patches[writable].offset, 4, permissions[writable], &old);
-    }
-    return installed;
-}
-
-BOOL WINAPI DllMain(HINSTANCE library, DWORD reason, LPVOID reserved) {
-    (void)library;
-    (void)reserved;
-    if (reason != DLL_PROCESS_ATTACH) return TRUE;
-    char root[MAX_PATH], executable[MAX_PATH], expected[MAX_PATH];
-    DWORD size = GetEnvironmentVariableA("FVP_BENCH_ROOT", root, MAX_PATH);
-    if (!size || size >= MAX_PATH - sizeof(FVP_RW_ENGINE_EXE)) return FALSE;
-    snprintf(expected, MAX_PATH, "%s\\%s", root, FVP_RW_ENGINE_EXE);
-    size = GetModuleFileNameA(NULL, executable, MAX_PATH);
-    if (!size || size >= MAX_PATH || _stricmp(executable, expected)) return FALSE;
-    char flag[4];
-    trace = GetEnvironmentVariableA("FVP_ENGINE_TRACE", flag, sizeof flag) == 1 && flag[0] == '1';
-    image = (unsigned char *)GetModuleHandleW(NULL);
-    return install_hooks();
+    return &callbacks;
 }

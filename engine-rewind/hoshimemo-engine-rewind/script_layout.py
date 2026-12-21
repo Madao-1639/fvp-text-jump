@@ -1,5 +1,8 @@
 """HCB compatibility checks. Offsets are half-open and relative to file start."""
 import hashlib
+import struct
+import rewind_spec as spec
+from rewind_layout import FIXED, resolve
 
 SECTIONS = ("对话代码", "历史窗口代码", "作品及系统调用元数据")
 # Each profile ends with its metadata range, starting at the HCB code boundary.
@@ -56,6 +59,71 @@ def read_asset(path, kind, hint):
         raise ValueError(f"{kind} {path.name} {reason}。{hint}") from exc
 
 
+def companion(path):
+    side = path.with_name(path.name + ".rfvp-rewind.json")
+    try:
+        return spec.load_file(side) if side.exists() else None
+    except (ValueError, OSError, RecursionError):
+        return {}
+
+
+def check_companion(data, raw, name, layout):
+    # Sidecars are optional. The DLL only receives the independently resolved
+    # packet. No external address or version can bypass the engine checks.
+    if data is None:
+        return
+    try:
+        game = spec.check_ordinary(data, raw, name, layout.anchors)
+    except ValueError:
+        print(f"{name} 回跳说明不匹配，已按实际脚本校验。", flush=True)
+    else:
+        print(f"{name} {spec.SCHEMA} {game} {data['script_version']} OK", flush=True)
+
+
+def script_rewind(data, raw, name, ranges, actual):
+    """Diagnose a verified script-rewind conflict. Never execute this projection."""
+    if not data or data.get("schema") != spec.SCHEMA or data.get("kind") != "hcb":
+        return False
+    try:
+        start, length = data["start"], data["length"]
+        if (type(start) is not int or type(length) is not int or data["hash"] != actual
+                or not (4 < start and 0 < length <= 65536 and start+length <= len(raw))
+                or data["size"] != len(raw)-length or len(data["edits"]) not in (9, 11, 12, 13)):
+            return False
+        end = start + length
+        table, = struct.unpack_from("<I", raw)
+        if end not in (len(raw), table) or spec.digest(raw[start:end]) != data["block_sha256"]:
+            return False
+        plain = bytearray(raw[:start] + raw[end:])
+        if end == table:
+            struct.pack_into("<I", plain, 0, start)
+        previous, targets, proof = 4, [], bytearray()
+        for pc, text in data["edits"]:
+            native = bytes.fromhex(text)
+            if (type(pc) is not int or len(native) not in (5, 6, 8)
+                    or not previous <= pc <= min(start, table)-len(native) or raw[pc] != 6):
+                return False
+            dest, = struct.unpack_from("<I", raw, pc+1)
+            if not start <= dest < end:
+                return False
+            previous = pc + len(native)
+            plain[pc:previous] = native
+            targets.append([pc, dest])
+            proof.extend(struct.pack("<IB", pc, len(native)) + native)
+        original = spec.digest(plain)
+        if (data["targets"] != targets or spec.digest(proof) != data["native_sha256"]
+                or original != data["original"]):
+            return False
+        game = spec.identity(plain, original)
+        if not game or game["file"] != name:
+            return False
+        layout = resolve(plain, name, ranges)
+        fields = spec.fields(plain, game, original, layout.anchors)
+        return all(data[k] == v for k, v in fields.items())
+    except (KeyError, TypeError, ValueError, struct.error):
+        return False
+
+
 def require_script(path, name, expected):
     """Accept the pinned file or an equivalent layout for the selected game only."""
     ranges = LAYOUTS.get(name)
@@ -67,7 +135,20 @@ def require_script(path, name, expected):
         hint = "请恢复对应版本的原版 HCB，中文脚本应另存为带前导点的文件。"
     raw = read_asset(path, "脚本", hint)
     actual = hashlib.sha256(raw).hexdigest()
-    if actual == expected:
+    if ranges and name in FIXED:
+        data = companion(path)
+        try:
+            layout = resolve(raw, name, ranges)
+        except ValueError as error:
+            if script_rewind(data, raw, name, ranges, actual):
+                raise ValueError(f"{name} 已安装 HCB 脚本回跳（{data['game']}）。"
+                                 "请先用原管理器卸载脚本回跳并恢复普通版，再安装引擎回跳。"
+                                 "仅删除 JSON 无法恢复脚本。") from None
+            failure = str(error)
+        else:
+            check_companion(data, raw, name, layout)
+            return layout
+    elif actual == expected:
         return
     if actual in CHB:
         reason = f"内容为 {CHB[actual]}，改名无法转换脚本"
@@ -79,7 +160,7 @@ def require_script(path, name, expected):
         if len(raw) < 4:
             reason = "文件头不完整"
         elif offset != boundary:
-            reason = f"代码段边界不同（实际 {offset:#x}，需要 {boundary:#x}）"
+            reason = f"代码段边界不同（实际 {offset:#x}，旧版参考 {boundary:#x}）"
         elif len(raw) < minimum:
             reason = f"元数据不完整（至少需要 {minimum} 字节）"
         else:
@@ -88,7 +169,11 @@ def require_script(path, name, expected):
                     reason = f"{label}不匹配（{start:#x} 至 {end - 1:#x}）"
                     break
             else:
-                return
+                if name not in FIXED:
+                    return
+                reason = "无法确认回跳指令边界"
+    if ranges and name in FIXED:
+        reason += f"。动态识别失败（{failure}）"
     raise ValueError(f"脚本 {path.name} 未通过校验，{reason}。{hint}\n"
                      f"文件大小 {len(raw)} 字节，实际 SHA-256 {actual}\n"
                      f"参考文件 SHA-256 {expected}。反馈时请附汉化版本和完整提示。")

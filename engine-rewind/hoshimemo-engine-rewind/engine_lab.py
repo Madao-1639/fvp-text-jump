@@ -4,7 +4,6 @@ import argparse
 from dataclasses import dataclass
 import hashlib
 import os
-import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +21,7 @@ from prepare_game import PINNED_EXE, STDCALL, SWAPS, edition_imports, fix_bridge
 from rewind_store import RewindStore
 from script_layout import read_asset, require_script
 from save_history import SaveHistory
+from service_api import serve_memory_request
 import sqlite3
 
 
@@ -29,7 +29,6 @@ MEMORY_SWAPS = dict(SWAPS, ReadFile="rw_read", GetFileSize="rw_size", SetFilePoi
 MEMORY_STDCALL = dict(STDCALL, rw_read=20, rw_size=8, rw_seek=16)
 FIRST_SLOT = 600
 SLOT_COUNT = 64
-SNAPSHOT_MAX = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -147,9 +146,13 @@ def require_components(game, profile, loader=None):
 
 
 def require_assets(game, profile, loader=None):
+    layout = None
     for name, expected in profile.scripts.items():
-        require_script(game / name, name, expected)
+        layout = require_script(game / name, name, expected) or layout
     require_components(game, profile, loader)
+    if layout is None:
+        raise ValueError("未能确认中文历史窗口。请检查脚本版本。")
+    return layout
 
 
 def baseline(profile):
@@ -177,11 +180,12 @@ def build(compiler, profile):
         environment["ZIG_GLOBAL_CACHE_DIR"] = str(compiler.parents[2] / "cache")
         environment["ZIG_LOCAL_CACHE_DIR"] = str(compiler.parents[2] / "local-cache")
         # Leave the game's 800 manual slots and its special save slots available.
-        subprocess.run([str(compiler), "cc", "-target", "x86-windows-gnu", "-O2", "-Wall", "-Wextra",
+        subprocess.run([str(compiler), "cc", "-target", "x86-windows-gnu", "-O2", "-s", "-Wall", "-Wextra",
                         "-DFVP_RW_NATIVE_FIRST=820", "-DFVP_RW_MEMORY",
                         f'-DFVP_RW_ENGINE_EXE="{profile.executable}"', "-I", str(LAB),
                         "-shared", "-o", str(dll), str(REFERENCE / "bridge.c"),
-                        str(LAB / "engine_rewind.c"), str(LAB / "snapshot_memory.c"), str(exports), "-luser32"],
+                        str(LAB / "engine_rewind.c"), str(LAB / "original_adapter.c"),
+                        str(LAB / "profiles.c"), str(LAB / "snapshot_memory.c"), str(exports), "-luser32"],
                        check=True, env=environment, cwd=LAB)
         payload = fix_bridge_forwarders(dll.read_bytes(), recipe)
     # Zig's linked output can carry a private ACL into the game directory.
@@ -205,49 +209,7 @@ def validate(profile):
         raise ValueError("副本中的引擎 EXE 或 RWBench.dll 已变动，请核对安装文件。")
 
 
-def serve_memory_request(db, connection, history):
-    command, number = connection.recv_bytes(64).decode("ascii").split()
-    tag = int(number)
-    if command in ("B", "S", "L", "X") and 0 <= tag < 800:
-        path = history.path(connection.recv_bytes(1024), tag)
-        if command == "B":
-            history.before[path] = history.fingerprint(path)
-        elif command == "S":
-            history.save(path, connection.recv_bytes(32 << 20))
-        elif command == "X":
-            if not path.exists():
-                with db.db:
-                    history.drop(str(path.relative_to(history.game)))
-        else:
-            meta = history.load(path)
-            connection.send_bytes(struct.pack("<I", len(meta)))
-            connection.send_bytes(meta)
-            return
-        connection.send_bytes(b"Y")
-        return
-    if not 0 < tag < 1 << 32:
-        raise ValueError("Invalid checkpoint ID")
-    if command == "D":
-        with db.db:
-            for point, layout in db.db.execute(
-                "SELECT id,layout FROM points WHERE slot>?", (tag,)
-            ).fetchall():
-                db.remove(point, layout)
-        connection.send_bytes(b"Y")
-    elif command == "R":
-        data = db.get(tag)
-        connection.send_bytes(struct.pack("<I", len(data) if data else 0))
-        if data:
-            connection.send_bytes(data)
-    elif command == "W":
-        db.put(tag, connection.recv_bytes(SNAPSHOT_MAX))
-        oldest, = db.db.execute("SELECT min(slot) FROM points").fetchone()
-        connection.send_bytes(struct.pack("<I", oldest or 0))
-    else:
-        raise ValueError("Unknown checkpoint command")
-
-
-def serve_memory():
+def serve_memory(layout):
     db = RewindStore(":memory:", count_limit=None)
 
     history = SaveHistory(db, launch_lab.GAME)
@@ -256,7 +218,7 @@ def serve_memory():
         with Listener(pipe, family="AF_PIPE") as listener:
             print(f"Launching the workspace test copy: {launch_lab.ENGINE}", flush=True)
             print("Keep this window open until you exit the game.", flush=True)
-            launch_lab.launch("chunks", pipe)
+            launch_lab.launch("chunks", pipe, layout=layout)
             while True:
                 with listener.accept() as connection:
                     try:
@@ -290,13 +252,14 @@ def main():
     launch_lab.GAME = profile.game
     launch_lab.STATE = profile.state
     with launch_lab.exclusive_session():
+        layout = require_assets(profile.game, profile)
         if args.full or args.smoke:
-            launch_lab.launch("full")
+            launch_lab.launch("full", layout=layout)
             if not args.smoke:
                 input("Press Enter after exiting the game.")
         else:
             print("Press F7 in the game to select a rewind checkpoint.", flush=True)
-            serve_memory()
+            serve_memory(layout)
 
 
 if __name__ == "__main__":

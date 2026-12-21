@@ -24,8 +24,9 @@ def build(release, output):
             if name.startswith("payload/") or name.startswith("hoshimemo-rewind/runtime/"):
                 dst.writestr(name.removeprefix("hoshimemo-rewind/"),src.read(name))
         dst.write(ROOT/"LICENSE","LICENSE.txt")
+        dst.write(ROOT/"hoshimemo-engine-rewind"/"rewind-games.json","rewind-games.json")
         modules = [ROOT/"player.py"]
-        for folder,names in (("hoshimemo-engine-rewind",("engine_lab","save_history","script_layout")),
+        for folder,names in (("hoshimemo-engine-rewind",("engine_lab","save_history","script_layout","rewind_layout","rewind_spec","service_api")),
                              ("hoshimemo-rewind",("rewind_store","prepare_game","launch_lab"))):
             modules.extend(ROOT/folder/(n+".py") for n in names)
         with tempfile.TemporaryDirectory() as work:

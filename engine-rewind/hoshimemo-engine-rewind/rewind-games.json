@@ -1,0 +1,74 @@
+[
+  {
+    "game": "hoshimemo-eh-steam",
+    "file": "HoshimemoEH_HD.hcb",
+    "dialogue_prefix": 243,
+    "dialogue_size": 2346,
+    "metadata_size": 2063,
+    "original": "86aa7e7d30b083114d88cf5599677384065b32711bb6bc92870d1c6374cb680e"
+  },
+  {
+    "game": "hoshimemo-hd",
+    "file": ".Hoshimemo_HD.hcb",
+    "dialogue_prefix": 243,
+    "dialogue_size": 2346,
+    "metadata_size": 2076,
+    "metadata_sha256": "90e3422f86ce72ae2ab8456631325b1013e160c4c66bcfeabfb212dc27cbfbd7"
+  },
+  {
+    "game": "hoshimemo-eh-hd",
+    "file": ".HoshimemoEH_HD.hcb",
+    "dialogue_prefix": 243,
+    "dialogue_size": 2346,
+    "metadata_size": 2063,
+    "metadata_sha256": "525a6482f8644c7dc6034a679b060866dd873cfe9858afc4d9d8b299b584d04d"
+  },
+  {
+    "game": "iroseka-hd",
+    "file": ".iroseka.hcb",
+    "dialogue_prefix": 243,
+    "dialogue_size": 2353,
+    "metadata_size": 2061,
+    "metadata_sha256": "89f3e032ade6a17e9d34f318c46ae9e3c36b4b5361522c293af7b08d94f67462"
+  },
+  {
+    "game": "irohika-hd",
+    "file": ".irohika.hcb",
+    "dialogue_prefix": 243,
+    "dialogue_size": 2380,
+    "metadata_size": 2061,
+    "metadata_sha256": "d1f2b61092c7fc7c175c6944453dd3f026e6297cbe96f5ae72a73f1a4c02659c"
+  },
+  {
+    "game": "akaseka-hd",
+    "file": ".akaseka.hcb",
+    "dialogue_prefix": 385,
+    "dialogue_size": 2632,
+    "metadata_size": 2059,
+    "metadata_sha256": "5ea82adcd1d300fbf30df333510fbfe4290b00731f26c704a9a95ecc63e6367b"
+  },
+  {
+    "game": "astralair-fhd",
+    "file": "WhiteEternity.hcb",
+    "dialogue_prefix": 312,
+    "dialogue_size": 2484,
+    "metadata_size": 2058,
+    "metadata_sha256": "2e9f09c7b44211bc587e65da146c9dea9a2d2531fc5e0dc7f24ac7e9c8ad4092"
+  },
+  {
+    "game": "astralair-finale-fhd",
+    "file": "AstralAirFinale.hcb",
+    "dialogue_prefix": 312,
+    "dialogue_size": 2484,
+    "metadata_size": 2066,
+    "metadata_sha256": "c65cb43e9b6d490cffc4ee4f05de04fe234e3694a719de45d5896f7eb3435986"
+  },
+  {
+    "game": "hoshimemo-steam",
+    "file": "scn.hcb",
+    "dialogue_prefix": 243,
+    "dialogue_size": 2346,
+    "metadata_size": 2076,
+    "metadata_sha256": "f59994f00d5f7994ed766d2e27e986a4f457f47fd9019d20ae69dde3bd554fbb"
+  }
+]

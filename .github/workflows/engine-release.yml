@@ -1,0 +1,46 @@
+name: Publish engine rewind
+on:
+  push:
+    branches: [main]
+    paths: ['VERSION']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify original engine, seven-game host and Steam plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PYTHONUTF8 = '1'
+          python -m pip install ziglang==0.14.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zig = python -c "import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent / 'zig.exe')"
+          $runtime = Join-Path $env:RUNNER_TEMP 'rewind-runtime'
+          $archive = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
+          Invoke-WebRequest https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip -OutFile $archive
+          Expand-Archive $archive $runtime
+          python tools/release.py $zig $runtime dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          $section = ((Get-Content CHANGELOG.md -Raw -Encoding utf8) -split '(?m)^## ')[1]
+          if (!$section.StartsWith("$v ")) { throw 'Check changelog heading' }
+          ($section -replace '^[^\n]*\n','').Trim() | Set-Content release-notes.md -Encoding utf8NoBOM
+          $assets = @(Get-ChildItem -File dist | ForEach-Object FullName)
+          if ($assets.Count -ne 8) { throw 'Unexpected release assets' }
+          gh release create $v @assets --target $env:GITHUB_SHA --latest --title "$v · 七作动态回跳与独立插件宿主" --notes-file release-notes.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

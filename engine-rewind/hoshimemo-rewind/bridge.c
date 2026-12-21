@@ -12,7 +12,10 @@
 #ifndef FVP_RW_NATIVE_FIRST
 #define FVP_RW_NATIVE_FIRST 600
 #endif
-#ifndef FVP_RW_ENGINE_EXE
+#ifdef FVP_SEVEN_PLUGIN
+extern const char *fvp_engine_exe;
+#define FVP_RW_ENGINE_EXE fvp_engine_exe
+#elif !defined(FVP_RW_ENGINE_EXE)
 #define FVP_RW_ENGINE_EXE "Hoshimemo_HD.exe"
 #endif
 #define FVP_RW_STORE_FIRST 600
@@ -111,6 +114,7 @@ static BOOL temp_file(const char *root, char *target) {
     return GetTempFileNameA(dir, "rwb", 0, target) != 0;
 }
 
+#ifndef FVP_SEVEN_PLUGIN
 __declspec(dllexport) HRESULT WINAPI rw_folder(HWND hwnd, int csidl, HANDLE token, DWORD flags, LPSTR result) {
     char root[MAX_PATH], pipe[128];
     if (!lab_root(root)) return E_ACCESSDENIED;
@@ -118,6 +122,7 @@ __declspec(dllexport) HRESULT WINAPI rw_folder(HWND hwnd, int csidl, HANDLE toke
     snprintf(result, MAX_PATH, "%s\\.rwbench\\%s", root, mode);
     return S_OK;
 }
+#endif
 
 __declspec(dllexport) HANDLE WINAPI rw_open(LPCSTR path, DWORD access, DWORD share,
         LPSECURITY_ATTRIBUTES security, DWORD disposition, DWORD flags, HANDLE template_file) {

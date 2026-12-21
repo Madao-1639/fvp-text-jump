@@ -23,6 +23,7 @@ typedef struct Slot {
 static SRWLOCK lock = SRWLOCK_INIT;
 static INIT_ONCE initialized = INIT_ONCE_STATIC_INIT;
 static char pipe_name[MAX_PATH];
+static HANDLE service;
 static HANDLE changed;
 static Slot *first, *last;
 static unsigned next_tag;
@@ -57,12 +58,16 @@ static void clear_raw(Slot *slot) {
 }
 
 static HANDLE open_transport(void) {
+    if (service && WaitForSingleObject(service, 0) != WAIT_TIMEOUT) return INVALID_HANDLE_VALUE;
     HANDLE pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeA(pipe_name, 1000))
         pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (pipe != INVALID_HANDLE_VALUE) {
         DWORD mode = PIPE_READMODE_MESSAGE;
-        if (!SetNamedPipeHandleState(pipe, &mode, NULL, NULL)) {
+        ULONG server;
+        if ((service && (!GetNamedPipeServerProcessId(pipe, &server) ||
+                         server != GetProcessId(service))) ||
+            !SetNamedPipeHandleState(pipe, &mode, NULL, NULL)) {
             CloseHandle(pipe);
             return INVALID_HANDLE_VALUE;
         }
@@ -99,6 +104,15 @@ static Slot *oldest_pending(void) {
     for (Slot *s = first; s; s = s->newer)
         if (s->raw) return s;
     return NULL;
+}
+
+/* Never offer a previous save's F7 entries if its successor cannot be
+   matched. Keep next_tag monotonic across loads and pending worker replies. */
+void memory_clear_timeline(void) {
+    AcquireSRWLockExclusive(&lock);
+    while (last) unlink_slot(last);
+    truncate_after = 0;
+    ReleaseSRWLockExclusive(&lock);
 }
 
 static BOOL request(HANDLE pipe, char command, unsigned tag) {
@@ -145,7 +159,10 @@ static DWORD WINAPI compress_worker(void *unused) {
             }
             ReleaseSRWLockExclusive(&lock);
             release_blob(blob);
-            if (!ok) Sleep(200);
+            if (!ok) {
+                if (service && WaitForSingleObject(service, 200) != WAIT_TIMEOUT) return 0;
+                if (!service) Sleep(200);
+            }
         }
     }
     return 0;
@@ -155,8 +172,14 @@ static BOOL CALLBACK start_worker(INIT_ONCE *once, void *parameter, void **conte
     (void)once;
     (void)parameter;
     (void)context;
-    DWORD length = GetEnvironmentVariableA("FVP_BENCH_PIPE", pipe_name, sizeof pipe_name);
-    if (!length || length >= sizeof pipe_name) return TRUE;
+    if (!service) {
+#ifdef FVP_HOST_PLUGIN
+        return FALSE; /* The plugin must bind its own child before use. */
+#else
+        DWORD length = GetEnvironmentVariableA("FVP_BENCH_PIPE", pipe_name, sizeof pipe_name);
+        if (!length || length >= sizeof pipe_name) return TRUE;
+#endif
+    }
     changed = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!changed) return FALSE;
     HANDLE thread = CreateThread(NULL, 0, compress_worker, NULL, 0, NULL);
@@ -172,6 +195,22 @@ static BOOL CALLBACK start_worker(INIT_ONCE *once, void *parameter, void **conte
 
 BOOL memory_enabled(void) {
     return InitOnceExecuteOnce(&initialized, start_worker, NULL, NULL) && changed;
+}
+
+BOOL memory_connect(const char *pipe, HANDLE process) {
+    if (!process || !pipe || !*pipe || strlen(pipe) >= sizeof pipe_name || changed) return FALSE;
+    strcpy(pipe_name, pipe);
+    service = process;
+    return memory_enabled();
+}
+
+BOOL memory_read_layout(void *packet, DWORD size) {
+    if (!service || !packet) return FALSE;
+    HANDLE pipe = open_transport();
+    if (pipe == INVALID_HANDLE_VALUE) return FALSE;
+    BOOL ok = request(pipe, 'P', 0) && read_message(pipe, packet, size);
+    CloseHandle(pipe);
+    return ok;
 }
 
 unsigned memory_capture(const wchar_t *label, const void *data, DWORD size) {
@@ -209,7 +248,8 @@ BOOL memory_history(char command, unsigned slot, const char *path, unsigned *row
         AcquireSRWLockExclusive(&lock);
         if ((command != 'S' && command != 'L') || (!oldest_pending() && !truncate_after)) break;
         ReleaseSRWLockExclusive(&lock);
-        if (GetTickCount() - start >= 10000) return FALSE;
+        if (GetTickCount() - start >= 10000 ||
+            (service && WaitForSingleObject(service, 0) != WAIT_TIMEOUT)) return FALSE;
         Sleep(2);
     }
     HANDLE pipe = open_transport();
@@ -342,6 +382,20 @@ BOOL memory_prepare_load(unsigned tag) {
     return TRUE;
 }
 
+/* Steam loads into a process-heap buffer. Allocate before asking the VM to
+   load so an allocation failure cannot consume a real save slot. */
+BOOL memory_copy_load(void **data, DWORD *size) {
+    AcquireSRWLockShared(&lock);
+    void *copy = prepared ? HeapAlloc(GetProcessHeap(), 0, prepared->size) : NULL;
+    if (copy) {
+        memcpy(copy, prepared->bytes, prepared->size);
+        *size = prepared->size;
+        *data = copy;
+    }
+    ReleaseSRWLockShared(&lock);
+    return copy != NULL;
+}
+
 void memory_finish_load(void) {
     AcquireSRWLockExclusive(&lock);
     release_blob(prepared);
@@ -382,6 +436,7 @@ BOOL memory_close(HANDLE handle, BOOL *closed) {
     return is_memory;
 }
 
+#ifndef FVP_HOST_PLUGIN
 __declspec(dllexport) BOOL WINAPI rw_read(HANDLE handle, void *data, DWORD bytes, DWORD *read, OVERLAPPED *overlap) {
     AcquireSRWLockExclusive(&lock);
     if (!opened_handle || handle != opened_handle) {
@@ -436,3 +491,4 @@ __declspec(dllexport) DWORD WINAPI rw_seek(HANDLE handle, LONG distance, LONG *h
     SetLastError(ERROR_SUCCESS);
     return result;
 }
+#endif

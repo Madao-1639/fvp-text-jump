@@ -1,8 +1,74 @@
-# 1.12 引擎层回跳实现
+# 引擎层回跳实现
 
-## 兼容范围
+## 七作独立宿主预览
 
-七作安装和启动时先核对 HCB 的 SHA-256。若整份文件有变化，前五作的中文脚本（文件名以点开头）及白永本篇和 Finale 的 HCB 还可以通过关键区段校验。只改译文、未移动关键代码的版本有机会直接使用。
+[使用说明](../engine-rewind/plugin-host/README.md) · [第三方插件接口](../engine-rewind/plugin-host/SDK.md) · [构建脚本](../engine-rewind/plugin-host/build.py)
+
+七作已验证的原引擎导入表相同，构建时核对七份导出定义并生成一份 x86 宿主。仅首次安装沿用引擎导入表适配。原汉化启动器和原启动脚本不改写。单文件版、宿主版和 Steam 的插件包各自独立，不能混装。
+
+- [管理器](../engine-rewind/plugin-host/host_manager.py)备份并校验引擎，按显式安装记录核对插件 ABI、作品范围、入口和文件摘要。更新插件时保留开关，登记失败恢复旧文件。运行期不扫描散落的 DLL。
+- [宿主](../engine-rewind/plugin-host/host.c)在原引擎 CRT 进入 WinMain 前初始化，在 DllMain 外载入插件。HighDPI 在前，其余按名称排序。只给 Text-Jump 提供内部文件接口。停用回跳后保留相同的存档目录，普通读写由 Windows 处理。
+- Text-Jump 和原管理器共用 [original_adapter.c](../engine-rewind/hoshimemo-engine-rewind/original_adapter.c) 与快照核心。每次启动独立检查脚本，沿用 44 字节布局与第三版附加说明。用 `describe` 可导出当前作品的普通脚本声明。
+- [启动会话](../engine-rewind/plugin-host/host_session.py)通过游戏进程持有的管道判断退出，避免汉化启动器先退出时提前关闭服务。仅在回跳启用时打开历史库。若白永路径无法用 CP932 往返转换，临时联接只用于启动器，存档和数据库按真实路径处理。
+
+在 Windows 仓库根目录使用 Python 3.12、Zig 0.14.1 和解压的官方 Windows x86 Python 3.12 嵌入式运行时。替换下面的工具路径。1.13 发布时，工作流会另外构建七作管理器和 Steam 本篇插件，分别校验并生成 SHA-256 清单。
+
+```powershell
+$zig = 'C:\tools\zig\zig.exe'
+$embed = 'C:\tools\python-3.12-embed-win32'
+python engine-rewind/plugin-host/build.py $zig $embed dist/host
+python engine-rewind/tests/test_host_session.py
+$zip = (Get-ChildItem dist/host/FVP-Plugin-Host-*.zip).FullName
+python engine-rewind/tests/verify_host.py $zip
+```
+
+在最后一行追加一个或多个原版汉化游戏目录，可验证独立副本安装、重复安装、插件升级与回退、错误清单、脚本兼容说明和原文件还原。额外加 `--startup $zig` 会在独立测试目录实际启动已核对的原引擎，再加 `--loader` 可经过原汉化启动器。测试专用的最后一个插件在进入游戏界面前结束测试进程。该插件不随包分发，测试不需要 CG、剧情对话或用户存档。
+
+## 七作版和 Steam 插件如何共用代码
+
+[回跳核心](../engine-rewind/hoshimemo-engine-rewind/engine_rewind.c)负责历史行、图标命中、序列化时机、读档排队和分支截断。[接口](../engine-rewind/hoshimemo-engine-rewind/rewind_core.h)传入原生调用、宿主状态、脚本布局和读档方式。[配置表](../engine-rewind/hoshimemo-engine-rewind/profiles.c)保存各引擎的原生入口、变量总数和预览编码。两种入口都只读 HCB，服务端共用[快照协议](../engine-rewind/hoshimemo-engine-rewind/service_api.py)、分块存储和存档关联。
+
+| 项目 | 七作版 | Steam 星忆本篇插件预览版 |
+| --- | --- | --- |
+| 加载 | [原引擎适配器](../engine-rewind/hoshimemo-engine-rewind/original_adapter.c)在 DLL 装载时检查并接入 | [插件入口](../engine-rewind/steam-plugin/entry.c)由中文宿主调用，游戏目录内保留原 EXE 和脚本 |
+| 历史窗口 | 在回调注册前接入 | [Steam 适配器](../engine-rewind/steam-plugin/steam_adapter.c)在主线程确认已注册的三个回调，核对名称、参数和原始入口 |
+| 快照恢复 | 原版文件接口桥接 | 仅在已排队的回跳读档中交给引擎内存快照，普通存读档继续使用游戏文件接口 |
+| 运行环境 | 管理器附带运行时和启动入口 | 插件子目录附带独立运行时，每个游戏进程单独启动服务，游戏退出时一并结束 |
+| 历史库 | 游戏副本的 `.rwbench` | 本机用户的 `LocalAppData`，按 Steam 应用、语言和脚本版本隔离 |
+
+### 构建和验证独立插件
+
+使用 Windows、Zig 0.14.1、Python 3.12 和解压后的 Python 3.12 **win32 embeddable** 运行时。在仓库根目录打开 PowerShell，将下方两个路径改成自己的工具位置。构建和模拟测试均不需要游戏资源。
+
+```powershell
+$zig = 'C:\tools\zig\zig.exe'
+$runtime = 'C:\tools\python-3.12-embed-win32'
+python engine-rewind/build_plugin.py $zig $runtime dist/steam-plugin.zip
+python engine-rewind/tests/verify_steam.py $zig dist/steam-plugin.zip
+```
+
+可加 `--exe` 和 `--script` 指向 Steam HD 原版 EXE 与普通版中文脚本，加 `--legacy` 指向旧回跳脚本。测试在临时目录校验文件、加载插件、检查错误路径。模拟引擎使用合成回调和占位数据，检查回跳、语音点击、菜单分页、存档关联及服务退出，不运行游戏。实机测试还需按[插件说明](../engine-rewind/steam-plugin/README.md)进入游戏核对。七作管理器仍单独通过 `build_release.py` 和 `build_player.py` 构建。
+
+七作管理器可以用 `python engine-rewind/tests/verify_manager.py dist/FVP-Text-Jump.cmd` 检查载荷和启动菜单。在命令末尾追加一个或多个未装回跳的中文版游戏目录时，测试会将所需文件复制到临时目录，再执行安装、重复安装、启动前校验和卸载，检查原文件和模拟存档是否保持不变。不会运行游戏。
+
+## 1.13 动态定位与兼容说明
+
+脚本和 DLL 的[兼容说明格式](rewind-v3.md)由三个项目共同使用。脚本旁的说明只参与交叉校验。实际传入 DLL 的位置始终来自引擎端独立验证的脚本布局。
+
+运行 `python engine-rewind/tests/verify_spec.py --help` 查看跨仓库测试参数。提供 hcb 分支目录、解压出的 RFVP 播放器和七作样本目录，可以验证前两版兼容性、第三版区段、地址移动和错误说明回退。追加 `--steam` 和本篇普通、回跳两份脚本的路径，可同时检查 Steam 插件声明。
+
+1. [解析器](../engine-rewind/hoshimemo-engine-rewind/rewind_layout.py)按 HCB 指令宽度建立边界表，跳过字符串操作数。按作品核验元数据和入口，再交叉检查两处历史写入、提交、五行命中、点击与语音分支。每行的返回地址、选中行和两张表的变量编号分别取自脚本。
+2. 对白和历史区段按指令结构校验。区段内跳转换算成相对位置，外部目标校验边界并保留相同目标的对应关系。只允许已知形态的行间填充和历史变量重排。各作品仍依赖经过验证的相对结构、系统调用编号和引擎版本。
+3. 动态识别失败时，只有原元数据起点、三个区段的完整摘要及所有固定入口的指令边界均匹配，才允许使用旧布局。仍无法确认时，七作管理器停止安装或启动，Steam 插件放弃接管。插件在此之前还会核对普通中文脚本的完整摘要。
+4. 七作通过子进程环境变量 `FVP_REWIND_LAYOUT` 发送十六进制数据，Steam 通过会话管道的 `P` 请求读取二进制数据。两者均为 11 个小端无符号 32 位整数，依次为来源（1 动态、2 固定）、变量总数、五个行地址、点击地址、选中行、槽位表和历史序号表。原生端再核验数量、位置顺序和变量范围。
+
+设置环境变量 `FVP_HCB_DIRS` 为用分号分隔的七个样本目录后，运行 `python engine-rewind/hoshimemo-engine-rewind/test_script_layout.py -v`。此测试仅在内存中移动代码、调整行距和变量编号，检查错误行与重复入口会被拒绝。未提供目录时跳过实物样本测试。
+
+## 七作原引擎的版本约束与固定位置回退
+
+### 兼容范围
+
+1.13 对前五作的中文脚本（文件名以点开头）及白永本篇、Finale 的 HCB 优先执行动态定位。动态定位失败时再检查已知版本的关键区段和指令边界。下表列出回退基线，动态解析得到的实际位置可以不同。
 
 - 白永两作仍需对应的 FHD 引擎及 CHS 移植汉化。请保留原 HCB 文件名，勿将 `-CN.chb` 改名。单独的 `-CN.exe` 和 `-CNtest.exe` 不在支持范围内。
 - 引擎 EXE、前五作的日文 HCB、汉化加载器及配套组件仍需完整匹配。
@@ -72,6 +138,6 @@ DLL 调用引擎的图元命中检测，识别五个可见行以及两组图标�
 
 [存档历史实现](../engine-rewind/hoshimemo-engine-rewind/save_history.py) · [跨进程回归测试](../engine-rewind/hoshimemo-engine-rewind/test_save_history.py)
 
-## 1.12 单文件管理器
+## 1.13 单文件管理器
 
 CMD 在临时目录展开内置 Python 运行时、编译后的管理模块和七作 DLL，并核对内置载荷摘要。安装时根据游戏 EXE 选择配置，校验脚本和汉化组件，将原文件备份、文件摘要及启动服务放入游戏目录的 `.fvp-text-jump`。随后逐个原子替换引擎 EXE、RWBench.dll 和汉化启动脚本。卸载前先核对当前文件及备份摘要；遇到外部改动会保留现场。存档与历史库位于管理器备份目录之外。旧 ZIP 仍使用独立游戏副本。[管理器实现](../engine-rewind/player.py) · [玩家包构建](../engine-rewind/build_player.py)

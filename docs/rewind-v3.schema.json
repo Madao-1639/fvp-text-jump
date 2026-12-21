@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FVP rewind descriptor v3",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._+-]{1,64}$"
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 67108864
+    },
+    "hex": {
+      "type": "string",
+      "pattern": "^0x[1-9A-F][0-9A-F]{0,7}$"
+    },
+    "span": {
+      "type": "object",
+      "required": [
+        "start",
+        "end",
+        "sha256"
+      ],
+      "properties": {
+        "start": { "$ref": "#/$defs/hex" },
+        "end": { "$ref": "#/$defs/hex" },
+        "sha256": { "$ref": "#/$defs/digest" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "required": [
+    "schema",
+    "kind",
+    "game",
+    "script_version",
+    "implementation",
+    "hash",
+    "original",
+    "size",
+    "script_regions",
+    "start",
+    "length",
+    "edits",
+    "targets"
+  ],
+  "properties": {
+    "schema": {
+      "const": "rfvp-rewind/3"
+    },
+    "kind": {
+      "enum": [
+        "plain",
+        "hcb"
+      ]
+    },
+    "game": { "$ref": "#/$defs/token" },
+    "script_version": {
+      "type": "string",
+      "pattern": "^sha256-[0-9a-f]{16}$"
+    },
+    "implementation": {
+      "type": "object",
+      "required": [
+        "id",
+        "version"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/token" },
+        "version": { "$ref": "#/$defs/token" }
+      },
+      "additionalProperties": false
+    },
+    "hash": { "$ref": "#/$defs/digest" },
+    "original": { "$ref": "#/$defs/digest" },
+    "size": {
+      "type": "integer",
+      "minimum": 16,
+      "maximum": 67108864
+    },
+    "script_regions": {
+      "type": "object",
+      "required": [
+        "file",
+        "algorithm",
+        "regions"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^[.A-Za-z0-9_-]+[.]hcb$"
+        },
+        "algorithm": {
+          "const": "sha256"
+        },
+        "regions": {
+          "type": "object",
+          "required": [
+            "dialogue",
+            "history",
+            "metadata"
+          ],
+          "properties": {
+            "dialogue": { "$ref": "#/$defs/span" },
+            "history": { "$ref": "#/$defs/span" },
+            "metadata": { "$ref": "#/$defs/span" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "start": { "$ref": "#/$defs/offset" },
+    "length": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65536
+    },
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          { "$ref": "#/$defs/offset" },
+          {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{10}|[0-9a-f]{12}|[0-9a-f]{16})$"
+          }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [
+          { "$ref": "#/$defs/offset" },
+          { "$ref": "#/$defs/offset" }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "native_sha256": { "$ref": "#/$defs/digest" },
+    "block_sha256": { "$ref": "#/$defs/digest" },
+    "plugin": {
+      "type": "object",
+      "required": [
+        "interface",
+        "abi_version",
+        "arch",
+        "host_version"
+      ],
+      "properties": {
+        "interface": { "$ref": "#/$defs/token" },
+        "abi_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "arch": { "$ref": "#/$defs/token" },
+        "host_version": { "$ref": "#/$defs/token" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true,
+  "if": {
+    "properties": {
+      "kind": {
+        "const": "plain"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "start": {
+        "const": 0
+      },
+      "length": {
+        "const": 0
+      },
+      "edits": {
+        "maxItems": 0
+      },
+      "targets": {
+        "maxItems": 0
+      },
+      "native_sha256": false,
+      "block_sha256": false
+    }
+  },
+  "else": {
+    "required": [
+      "native_sha256",
+      "block_sha256"
+    ],
+    "properties": {
+      "start": {
+        "minimum": 4
+      },
+      "length": {
+        "minimum": 1
+      },
+      "edits": {
+        "oneOf": [
+          { "minItems": 9, "maxItems": 9 },
+          { "minItems": 11, "maxItems": 11 },
+          { "minItems": 12, "maxItems": 12 },
+          { "minItems": 13, "maxItems": 13 }
+        ]
+      },
+      "targets": {
+        "oneOf": [
+          { "minItems": 9, "maxItems": 9 },
+          { "minItems": 11, "maxItems": 11 },
+          { "minItems": 12, "maxItems": 12 },
+          { "minItems": 13, "maxItems": 13 }
+        ]
+      },
+      "plugin": false
+    }
+  }
+}

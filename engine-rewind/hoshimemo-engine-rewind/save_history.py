@@ -10,11 +10,11 @@ ROWS = 400
 
 
 class SaveHistory:
-    def __init__(self, live, game):
+    def __init__(self, live, game, *, history_dir=None):
         self.live = live
         self.game = game.resolve()
         self.before = {}
-        path = game / ".rwbench" / "history.sqlite3"
+        path = (history_dir if history_dir is not None else game / ".rwbench") / "history.sqlite3"
         db = self.live.db
         db.execute("ATTACH DATABASE ? AS archive", (str(path),))
         db.execute("PRAGMA archive.auto_vacuum=FULL")
