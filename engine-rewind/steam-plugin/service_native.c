@@ -63,7 +63,7 @@ static sqlite3 *g_db;
 static BCRYPT_ALG_HANDLE g_sha;
 static uint32_t g_gear[256];
 static const uint32_t g_real_layout[11] = {
-    1u, 3067u, 525772u, 525812u, 525852u, 525892u, 525932u, 526565u, 976u, 987u, 984u
+    2u, 3067u, 525772u, 525812u, 525852u, 525892u, 525932u, 526565u, 976u, 987u, 984u
 };
 #ifdef FVP_SERVICE_TEST
 static const uint32_t g_test_layout[11] = {
@@ -666,7 +666,9 @@ static BOOL load_history(const char *key, const unsigned char *digest, BOOL exis
     if (!meta) return FALSE;
     st = sql_prepare("SELECT path,rows FROM archive.saves WHERE digest=? ORDER BY (path=?) DESC, stamp DESC LIMIT 1");
     if (!st) goto done;
-    if ((exists ? bind_blob(st, 1, digest, 32) : bind_null(st, 1)) && !bind_text(st, 2, key)) goto done;
+    if (!(exists ? bind_blob(st, 1, digest, 32) : bind_null(st, 1)) ||
+        !bind_text(st, 2, key))
+        goto done;
     int rc = sql.step(st);
     if (rc == SQLITE_ROW) {
         if (!col_text_dup(st, 0, &save_path) || !col_blob_dup(st, 1, &rows, &rows_len)) goto done;

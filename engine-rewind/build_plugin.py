@@ -62,7 +62,7 @@ def compile_service(zig, output, *, test=False):
             obj = work / (source.stem + ".o")
             subprocess.run(base + ["-w", "-c", "-o", str(obj), str(source)], check=True)
             objects.append(obj)
-        subprocess.run(base + ["-o", str(output), *map(str, objects),
+        subprocess.run(base + ["-s", "-o", str(output), *map(str, objects),
                                "-lbcrypt", "-lshell32", "-ladvapi32"], check=True)
 
 
@@ -91,6 +91,10 @@ def build(zig, runtime, output):
         compile_service(zig, service / SERVICE)
         if not x86(service / SERVICE):
             raise ValueError("Expected 32-bit service")
+        expected = {SERVICE, "rewind.json"}
+        actual = {item.name for item in service.iterdir()}
+        if actual != expected:
+            raise ValueError("Unexpected runtime files: %s" % sorted(actual - expected))
         manifest(service, temp / "runtime_manifest.h")
         subprocess.run(compiler(zig) + ["-I", str(temp), "-shared", "-s", "-o", str(folder/DLL),
                                        *map(str, SOURCES), "-luser32", "-lbcrypt"], check=True, cwd=temp)
